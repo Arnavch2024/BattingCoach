@@ -19,6 +19,10 @@ interface AthleteAuthModalProps {
   isSubmitting: boolean;
 }
 
+// Unverified name/email login is for local development only; production
+// sign-in is Google (verified by the backend).
+const SHOW_DEV_EMAIL_LOGIN = process.env.NODE_ENV !== "production";
+
 export function AthleteAuthModal({
   isOpen,
   onClose,
@@ -105,6 +109,7 @@ export function AthleteAuthModal({
                 <span>1-Click Google Sign In</span>
               </button>
 
+              {SHOW_DEV_EMAIL_LOGIN && (
               <div className="relative flex items-center justify-center my-3">
                 <div className="border-t border-slate-200 dark:border-zinc-800 w-full" />
                 <span className="bg-white dark:bg-zinc-950 px-3 text-[10px] text-slate-400 dark:text-zinc-500 uppercase tracking-widest font-bold">
@@ -112,10 +117,13 @@ export function AthleteAuthModal({
                 </span>
                 <div className="border-t border-slate-200 dark:border-zinc-800 w-full" />
               </div>
+              )}
             </div>
 
             {/* Email Form */}
             <form onSubmit={onEmailSubmit} className="space-y-3">
+              {SHOW_DEV_EMAIL_LOGIN && (
+              <>
               <div>
                 <label className="text-[11px] font-semibold text-slate-700 dark:text-zinc-300 block mb-1">
                   Athlete Name
@@ -143,6 +151,8 @@ export function AthleteAuthModal({
                   className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
               </div>
+              </>
+              )}
 
               <div>
                 <label className="text-[11px] font-semibold text-slate-700 dark:text-zinc-300 block mb-1">
@@ -158,6 +168,7 @@ export function AthleteAuthModal({
                 </select>
               </div>
 
+              {SHOW_DEV_EMAIL_LOGIN && (
               <Button
                 type="submit"
                 disabled={isSubmitting}
@@ -165,6 +176,7 @@ export function AthleteAuthModal({
               >
                 {isSubmitting ? "Signing In..." : "Save Athlete Profile & Enter"}
               </Button>
+              )}
             </form>
           </motion.div>
         </div>

@@ -9,28 +9,10 @@ import { ArchitectureSection } from "@/components/landing/ArchitectureSection";
 import { StrokeDirectorySection } from "@/components/landing/StrokeDirectorySection";
 import { AthleteAuthModal } from "@/components/landing/AthleteAuthModal";
 import { LandingFooter } from "@/components/landing/LandingFooter";
-import { API_BASE_URL } from "@/lib/api-config";
+import { API_BASE_URL, SESSION_STORAGE_KEY, authHeaders } from "@/lib/api-config";
 import { HERO_SLIDES, SHOT_MODULES, UserProfile } from "@/types/landing";
 
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
-
-const parseJwt = (token: string) => {
-  try {
-    const base64Url = token.split(".")[1];
-    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-    const jsonPayload = decodeURIComponent(
-      window
-        .atob(base64)
-        .split("")
-        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-        .join("")
-    );
-    return JSON.parse(jsonPayload);
-  } catch (e) {
-    console.error("JWT Decode error:", e);
-    return null;
-  }
-};
 
 export default function HomePage() {
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -50,16 +32,12 @@ export default function HomePage() {
     try {
       const stored = localStorage.getItem("batcoach_user");
       if (stored) {
-        setUserProfile(JSON.parse(stored));
-      } else {
-        const defaultUser: UserProfile = {
-          name: "Arnav P.",
-          email: "arnav.player@gmail.com",
-          provider: "google",
-          stance: "Right-Hand Batter",
-        };
-        setUserProfile(defaultUser);
-        localStorage.setItem("batcoach_user", JSON.stringify(defaultUser));
+        const hasSession = !!localStorage.getItem(SESSION_STORAGE_KEY);
+        if (hasSession || process.env.NODE_ENV !== "production") {
+          setUserProfile(JSON.parse(stored));
+        } else {
+          localStorage.removeItem("batcoach_user");
+        }
       }
     } catch (e) {
       console.error(e);
@@ -80,7 +58,7 @@ export default function HomePage() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Athlete-Email": user.email,
+          ...authHeaders(user.email),
         },
         body: JSON.stringify({
           email: user.email,
@@ -97,22 +75,34 @@ export default function HomePage() {
     }
   };
 
+  // The Google ID token is verified by the backend, which returns a signed
+  // session token. The profile shown in the UI comes from that verified answer.
   const handleCredentialResponse = async (response: any) => {
-    if (response?.credential) {
-      const payload = parseJwt(response.credential);
-      if (payload) {
-        const googleUser: UserProfile = {
-          name: payload.name || payload.given_name || "Athlete",
-          email: payload.email,
-          avatar: payload.picture,
-          provider: "google",
-          stance: authStance,
-        };
-        setUserProfile(googleUser);
-        localStorage.setItem("batcoach_user", JSON.stringify(googleUser));
-        await syncUserToSupabase(googleUser);
-        setIsSignInOpen(false);
+    if (!response?.credential) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/auth/google`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential: response.credential, stance: authStance }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.token) {
+        console.error("Sign-in rejected by server:", json?.detail || res.status);
+        return;
       }
+      const googleUser: UserProfile = {
+        name: json.athlete.name,
+        email: json.athlete.email,
+        avatar: json.athlete.avatar || undefined,
+        provider: "google",
+        stance: json.athlete.stance,
+      };
+      localStorage.setItem(SESSION_STORAGE_KEY, json.token);
+      localStorage.setItem("batcoach_user", JSON.stringify(googleUser));
+      setUserProfile(googleUser);
+      setIsSignInOpen(false);
+    } catch {
+      console.error("Sign-in failed: backend unreachable.");
     }
   };
 
@@ -141,27 +131,28 @@ export default function HomePage() {
     }
   }, [isSignInOpen, authStance]);
 
-  const handleGoogleSignIn = async () => {
-    setIsSubmitting(true);
-    const googleUser: UserProfile = {
-      name: authName.trim() || "Arnav P.",
-      email: authEmail.includes("@") ? authEmail : "arnav.player@gmail.com",
-      provider: "google",
-      stance: authStance,
-    };
-    setUserProfile(googleUser);
-    localStorage.setItem("batcoach_user", JSON.stringify(googleUser));
-    await syncUserToSupabase(googleUser);
-    setIsSubmitting(false);
-    setIsSignInOpen(false);
+  // The custom button must not mint a profile from typed text: only a Google
+  // credential (handled in handleCredentialResponse) counts as Google sign-in.
+  const handleGoogleSignIn = () => {
+    const google = (window as any).google;
+    if (google?.accounts?.id) {
+      google.accounts.id.prompt();
+    } else {
+      console.warn("Google Sign-In is not loaded yet.");
+    }
   };
 
   const handleEmailAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Unverified email login exists for local development only (the backend
+    // must be started with ALLOW_INSECURE_EMAIL_AUTH=1 to accept it).
+    if (process.env.NODE_ENV === "production") return;
+    const email = authEmail.trim().toLowerCase();
+    if (!email.includes("@")) return;
     setIsSubmitting(true);
     const emailUser: UserProfile = {
       name: authName.trim() || (authEmail.split("@")[0].toUpperCase() || "Athlete"),
-      email: authEmail || "athlete@batcoach.ai",
+      email,
       provider: "email",
       stance: authStance,
     };
@@ -175,6 +166,7 @@ export default function HomePage() {
   const handleSignOut = () => {
     setUserProfile(null);
     localStorage.removeItem("batcoach_user");
+    localStorage.removeItem(SESSION_STORAGE_KEY);
   };
 
   const filteredShots = useMemo(() => {

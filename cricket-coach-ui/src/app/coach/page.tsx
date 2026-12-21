@@ -5,7 +5,7 @@ import { CheckCircle2, Video, BarChart2, BookOpen } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 import { TrainingCalendarModal } from "@/components/TrainingCalendarModal";
-import { API_BASE_URL, WS_BASE_URL } from "@/lib/api-config";
+import { API_BASE_URL, WS_BASE_URL, authHeaders } from "@/lib/api-config";
 import { PracticeMode, SessionLogItem, SHOT_CATALOG } from "@/types/coach";
 import { cn } from "@/lib/utils";
 
@@ -513,7 +513,7 @@ export default function BatCoachDashboard() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Athlete-Email": userProfile.email,
+          ...authHeaders(userProfile.email),
         },
         body: JSON.stringify(payload),
       });

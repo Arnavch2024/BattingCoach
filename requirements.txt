@@ -14,3 +14,5 @@ ultralytics>=8.1.0
 huggingface_hub>=0.21.0
 ddtrace>=4.15.0
 sentry-sdk>=2.70.0
+google-auth>=2.29.0
+requests>=2.31.0

@@ -12,5 +12,5 @@ setup(
     author="Arnavch2024",
     url="https://github.com/Arnavch2024/BattingCoach",
     packages=find_packages(),
-    py_modules=["coach_backend", "biomechanics", "run_coach"],
+    py_modules=["coach_backend", "biomechanics", "auth", "run_coach"],
 )
