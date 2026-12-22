@@ -22,8 +22,8 @@ Pure stdlib + auth.py so it is unit-tested without the ML stack.
 from __future__ import annotations
 
 import collections
-import hashlib
 import hmac
+import secrets
 import time
 from dataclasses import dataclass
 from typing import Deque, Dict, FrozenSet, Optional
@@ -106,10 +106,14 @@ class FailureTracker:
         return len(self._failures)
 
 
+# Both sides are MACed with a random per-process key before comparing. compare_digest then
+# sees equal-length byte strings for any input (including non-ASCII), so the comparison time
+# does not depend on the access key's length. Nothing is stored; this is not password hashing.
+_COMPARE_KEY = secrets.token_bytes(32)
+
+
 def _digest(value: str) -> bytes:
-    # Hash first: compare_digest then works on equal-length bytes for any input
-    # (including non-ASCII), and the comparison time does not depend on the secret's length.
-    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).digest()
+    return hmac.new(_COMPARE_KEY, value.encode("utf-8", "surrogatepass"), "sha256").digest()
 
 
 def authenticate_admin(
