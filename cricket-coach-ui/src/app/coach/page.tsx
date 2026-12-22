@@ -336,7 +336,11 @@ export default function BatCoachDashboard() {
       setHasLocalCamera(false);
     }
 
+    let disposed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
     const connect = () => {
+      if (disposed) return;
       const defaultWsUrl = WS_BASE_URL;
       const ws = new WebSocket(defaultWsUrl);
 
@@ -421,9 +425,11 @@ export default function BatCoachDashboard() {
         console.error("WebSocket connection error:", err);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         setIsConnected(false);
-        if (isLiveRef.current) setTimeout(connect, 2000);
+        // 1013 = server at capacity, 1008 = idle / policy. Back off instead of hammering it.
+        const delay = event.code === 1013 || event.code === 1008 ? 10000 : 2000;
+        if (!disposed && isLiveRef.current) reconnectTimer = setTimeout(connect, delay);
       };
 
       wsRef.current = ws;
@@ -431,6 +437,8 @@ export default function BatCoachDashboard() {
 
     connect();
     return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
       if (streamIntervalRef.current) clearInterval(streamIntervalRef.current);

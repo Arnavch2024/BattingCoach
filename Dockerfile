@@ -30,9 +30,9 @@ COPY --chown=user requirements.txt .
 RUN pip install --no-cache-dir --user --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 
 # Copy backend code and biomechanics analysis engine
-COPY --chown=user coach_backend.py biomechanics.py auth.py ./
+COPY --chown=user coach_backend.py biomechanics.py auth.py ws_guard.py ./
 
 EXPOSE 7860 8888
 
 # Start FastAPI Uvicorn server (dynamically binds to $PORT or default 7860)
-CMD ["sh", "-c", "uvicorn coach_backend:app --host 0.0.0.0 --port ${PORT:-7860}"]
+CMD ["sh", "-c", "uvicorn coach_backend:app --host 0.0.0.0 --port ${PORT:-7860} --ws-max-size 1048576"]
