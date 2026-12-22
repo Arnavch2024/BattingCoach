@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Activity, Cpu } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, fmtAngle } from "@/lib/utils";
 import { PracticeMode, ShotMetadata } from "@/types/coach";
 
 interface LiveBiometricsCardProps {
@@ -85,7 +85,7 @@ export function LiveBiometricsCard({
                       : "text-amber-600 dark:text-amber-400"
                   )}
                 >
-                  {elbowAngle.toFixed(0)}°
+                  {fmtAngle(elbowAngle)}
                 </div>
                 <span
                   className={cn(
@@ -112,7 +112,7 @@ export function LiveBiometricsCard({
                       : "text-amber-600 dark:text-amber-400"
                   )}
                 >
-                  {kneeAngle.toFixed(0)}°
+                  {fmtAngle(kneeAngle)}
                 </div>
                 <span
                   className={cn(
@@ -132,10 +132,10 @@ export function LiveBiometricsCard({
                   Spine Lean
                 </span>
                 <div className="text-lg font-black mono text-cyan-600 dark:text-cyan-400">
-                  {bioData?.spine_angle ?? 0}°
+                  {bioData?.spine_angle != null ? `${bioData.spine_angle}°` : "--"}
                 </div>
                 <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-cyan-100 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300">
-                  Forward
+                  {(bioData?.spine_angle ?? 0) < 0 ? "Leaning back" : "Forward"}
                 </span>
               </div>
 

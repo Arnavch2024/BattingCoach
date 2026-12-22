@@ -238,25 +238,28 @@ class TestCoachingFeedbackLogic(unittest.TestCase):
 class TestBiomechanicalEngineExtended(unittest.TestCase):
     """Extended tests covering all remaining error codes in extract_biometrics."""
 
-    def test_upright_spine_on_drive(self):
-        """Completely upright posture (near-zero forward lean) triggers UPRIGHT_SPINE."""
-        # Place shoulders and hips at same x (no lean), so spine_angle_deg ≈ 0°
+    def test_upright_spine_on_drive_is_advice_not_a_fault(self):
+        """Standing upright on a drive is soft advice (UPRIGHT_SPINE warn), not a hard error."""
         landmarks = create_synthetic_landmarks()
         landmarks[PoseLandmark.LEFT_SHOULDER] = Landmark(0.36, 0.30, 0.0)
         landmarks[PoseLandmark.RIGHT_SHOULDER] = Landmark(0.48, 0.30, 0.0)
         landmarks[PoseLandmark.LEFT_HIP] = Landmark(0.36, 0.55, 0.0)   # same x as shoulder -> 0 lean
         landmarks[PoseLandmark.RIGHT_HIP] = Landmark(0.48, 0.55, 0.0)
-        bio = extract_biometrics(landmarks, target_shot="cover")
+        bio = extract_biometrics(landmarks, target_shot="cover", practice_mode="with_bat")
         self.assertIsNotNone(bio)
-        self.assertTrue(bio["error_detected"])
-        self.assertEqual(bio["error_code"], "UPRIGHT_SPINE")
+        self.assertFalse(bio["error_detected"])
+        self.assertIn("UPRIGHT_SPINE", [w["code"] for w in bio["warnings"]])
+        self.assertFalse(bio["live_checklist"]["spine_ok"])
+        # Shadow practice widens the *advice* band slightly, so a 0-degree lean is not nagged.
+        shadow = extract_biometrics(landmarks, target_shot="cover", practice_mode="no_bat")
+        self.assertNotIn("UPRIGHT_SPINE", [w["code"] for w in shadow["warnings"]])
 
     def test_head_tilt_fallthrough(self):
-        """If no other error, excessive lateral head tilt triggers HEAD_TILT."""
+        """If no other error, a strongly rolled head (ear line far from level) triggers HEAD_TILT."""
         landmarks = create_synthetic_landmarks()
-        # Use pull shot to avoid HEAD_BEHIND_KNEE (which only fires on cover/straight/lofted).
-        # Move nose far to the right: head_tilt = |0.75 - 0.42| / 0.12 = 2.75 >> 0.25 threshold.
-        landmarks[PoseLandmark.NOSE] = Landmark(0.75, 0.20, 0.0)
+        # Ears 45 degrees off level (pull shot avoids the drive-specific checks).
+        landmarks[PoseLandmark.LEFT_EAR] = Landmark(0.40, 0.18, 0.0)
+        landmarks[PoseLandmark.RIGHT_EAR] = Landmark(0.46, 0.24, 0.0)
         bio = extract_biometrics(landmarks, target_shot="pull")
         self.assertIsNotNone(bio)
         self.assertTrue(bio["error_detected"])

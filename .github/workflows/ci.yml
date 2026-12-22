@@ -73,4 +73,4 @@ jobs:
 
       - name: 🧪 Run Biomechanical Math & Rule Engine Tests
         run: |
-          python -m pytest tests/test_biomechanics.py tests/test_auth.py -v
+          python -m pytest tests -v
