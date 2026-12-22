@@ -124,6 +124,7 @@ CLASS_NAMES = [
     "lofted", "pull", "square_cut", "straight", "sweep",
 ]
 
+import ws_guard
 from biomechanics import (
     COACHING_TIPS,
     SwingTracker,
@@ -181,17 +182,41 @@ except (ImportError, AttributeError):
         mp_pose = None
         mp_draw = None
 
-if mp_pose:
-    pose_engine = mp_pose.Pose(
-        static_image_mode=False,
-        model_complexity=0,
-        min_detection_confidence=0.6,
-        min_tracking_confidence=0.6,
-    )
-else:
-    pose_engine = None
+class PoseSession:
+    """One MediaPipe Pose graph per WebSocket connection.
+
+    The graph tracks the person from frame to frame, so a single shared instance mixed
+    the landmarks of different users (and frame timestamps) as soon as two people were
+    connected.  Calls are serialised by a lock so close() can never race a frame that is
+    still being processed in a worker thread.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._engine = None
+        if mp_pose:
+            self._engine = mp_pose.Pose(
+                static_image_mode=False,
+                model_complexity=0,
+                min_detection_confidence=0.6,
+                min_tracking_confidence=0.6,
+            )
+
+    def process(self, rgb_frame):
+        with self._lock:
+            return self._engine.process(rgb_frame) if self._engine is not None else None
+
+    def close(self):
+        with self._lock:
+            engine, self._engine = self._engine, None
+        if engine is not None:
+            try:
+                engine.close()
+            except Exception:
+                pass
 
 # YOLOv8-OBB Bat Orientation & Blade Angle Detector
+_bat_model_lock = threading.Lock()  # one shared model: never predict from two threads at once
 BAT_MODEL_DIR = BASE_DIR / "runs" / "obb" / "runs" / "bat_detection" / "train" / "weights" / "best.pt"
 HF_BAT_MODEL_REPO = "Arnav2005/cricket-yolov8-bat-detection"
 
@@ -214,6 +239,11 @@ try:
 except Exception as e:
     print(f"[Bat Detector] Warning: Could not initialize YOLOv8-OBB model ({e})")
     bat_model = None
+
+def _request_ip(request: Request) -> str:
+    """Real client address (the ingress proxy's address is not the user)."""
+    return ws_guard.client_ip(request.headers, request.client.host if request.client else None)
+
 
 def _fit_max_side(img: np.ndarray, max_side: int = 320) -> np.ndarray:
     """Downscale so the longer side is `max_side`, KEEPING the aspect ratio.
@@ -238,7 +268,8 @@ def extract_bat_telemetry(frame: np.ndarray, target_shot: str) -> Dict:
     sentry_span = sentry_sdk.start_span(op="ai.yolo.bat_obb", description="YOLOv8-OBB bat blade tracking") if SENTRY_DSN else None
     try:
         h, w = frame.shape[:2]
-        results = bat_model.predict(frame, imgsz=320, conf=0.25, verbose=False)
+        with _bat_model_lock:
+            results = bat_model.predict(frame, imgsz=320, conf=0.25, verbose=False)
         if not results or len(results) == 0 or results[0].obb is None or len(results[0].obb) == 0:
             return {"detected": False}
         
@@ -724,12 +755,16 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         if request.url.path in ("/health", "/ws"):
             return await call_next(request)
 
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = _request_ip(request)
         now = time.time()
 
         async with self.lock:
             timestamps = self.requests[client_ip]
             cutoff = now - self.window_seconds
+            if len(self.requests) > 2000:
+                for ip in [k for k, v in self.requests.items() if not v or v[-1] <= cutoff]:
+                    del self.requests[ip]
+                timestamps = self.requests[client_ip]
             self.requests[client_ip] = [t for t in timestamps if t > cutoff]
 
             if len(self.requests[client_ip]) >= self.max_requests:
@@ -1093,7 +1128,7 @@ async def verify_admin_token(
     authorization: Optional[str] = Header(default=None),
 ):
     """FastAPI dependency that enforces admin authentication on protected endpoints."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _request_ip(request)
 
     # Check lockout
     if _check_admin_lockout(client_ip):
@@ -1127,7 +1162,7 @@ async def verify_admin_token(
 @app.post("/api/admin/verify")
 async def admin_verify_token(request: Request, authorization: Optional[str] = Header(default=None)):
     """Verify admin token for frontend login gate. Returns success/failure."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _request_ip(request)
 
     if _check_admin_lockout(client_ip):
         return JSONResponse(
@@ -1490,6 +1525,16 @@ async def admin_observability(_auth: bool = Depends(verify_admin_token)):
     return {"providers": await asyncio.gather(*jobs)}
 
 
+ws_limiter = ws_guard.ConnectionLimiter()
+
+
+async def _ws_close(websocket: WebSocket, code: int, reason: str) -> None:
+    try:
+        await websocket.close(code=code, reason=reason)
+    except Exception:
+        pass  # peer already gone
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     # Cross-Site WebSocket Hijacking (CSWSH) Origin Validation
@@ -1499,8 +1544,45 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=1008)
         return
 
+    client_ip = ws_guard.client_ip(websocket.headers, websocket.client.host if websocket.client else None)
+
     await websocket.accept()
-    print("[WebSocket] Client connected")
+    # Capacity limits. Accept first so the browser receives a real close code/reason
+    # (a refusal before accept is an opaque HTTP 403).
+    refusal = ws_limiter.acquire(client_ip)
+    if refusal:
+        print(f"[WebSocket] Refused {client_ip}: {refusal} ({ws_limiter.active} active)")
+        await _ws_close(websocket, ws_guard.CLOSE_TRY_LATER, refusal)
+        return
+    print(f"[WebSocket] Client connected ({ws_limiter.active} active)")
+
+    # The machine's own webcam is only for local development; a remote client must never
+    # be able to make the server open (or spam logs trying to open) a camera.
+    # ALLOW_SERVER_CAMERA=1 forces it on, =0 forces it off; unset means "loopback clients only".
+    camera_override = os.getenv("ALLOW_SERVER_CAMERA")
+    allow_server_camera = (camera_override == "1") or (camera_override != "0" and ws_guard.is_loopback(client_ip))
+    started_at = time.monotonic()
+    last_activity = started_at
+    bad_frames = 0
+    pose_session = None
+    reader_task = None
+
+    # One task owns websocket.receive_text() and feeds this queue. Wrapping receive in
+    # asyncio.wait_for(..., 0.005) cancelled it every few ms, and on this stack that silently
+    # dropped the client's disconnect event, so dead sockets kept their slot and their pose
+    # engine until a send happened to fail. The bounded queue also gives back-pressure.
+    inbox: "asyncio.Queue[Optional[str]]" = asyncio.Queue(maxsize=8)
+
+    async def _reader():
+        try:
+            while True:
+                try:
+                    text = await websocket.receive_text()
+                except KeyError:        # binary frame: counted as an invalid message
+                    text = ""
+                await inbox.put(text)
+        except Exception:               # WebSocketDisconnect, or the socket broke
+            await inbox.put(None)
 
     camera = None
     target_shot = "cover"
@@ -1522,37 +1604,80 @@ async def websocket_endpoint(websocket: WebSocket):
     inference_task = None
 
     try:
+        pose_session = PoseSession()   # own tracking state for this connection only
+        reader_task = asyncio.create_task(_reader())
         while True:
             loop_start = time.perf_counter()
             client_frame = None
 
-            # 1. Control & Client Image Messages
-            try:
-                msg = await asyncio.wait_for(websocket.receive_text(), timeout=0.005)
-                data = json.loads(msg)
-                if "target" in data:
-                    requested_target = str(data["target"]).strip().lower()
-                    if requested_target in CLASS_NAMES:
-                        target_shot = requested_target
-                if "practice_mode" in data:
-                    requested_mode = str(data["practice_mode"]).strip().lower()
-                    if requested_mode in ("no_bat", "with_bat"):
-                        practice_mode = requested_mode
-                if "stance" in data:
-                    requested_stance = str(data["stance"]).strip()
-                    if requested_stance in ("Right-Hand Batter", "Left-Hand Batter"):
-                        stance = requested_stance
-                
-                # Cloud mode: Decode client stream from browser / phone
-                if "image" in data and data["image"]:
-                    img_data = data["image"]
-                    if "," in img_data:
-                        img_data = img_data.split(",", 1)[1]
+            # 0. Lifetime limits
+            mono = time.monotonic()
+            if mono - started_at > ws_guard.WS_MAX_SESSION_SECONDS:
+                await _ws_close(websocket, ws_guard.CLOSE_GOING_AWAY, "session_time_limit")
+                return
+            if mono - last_activity > ws_guard.WS_IDLE_TIMEOUT_SECONDS:
+                await _ws_close(websocket, ws_guard.CLOSE_POLICY, "idle")
+                return
+
+            # 1. Control & Client Image Messages (queued by the reader task)
+            #    Drain everything that arrived: controls apply in order, but only the NEWEST
+            #    frame is decoded, so a slow server never builds up a backlog of stale frames.
+            latest_image = None
+            while True:
+                try:
+                    msg = inbox.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if msg is None:
+                    raise WebSocketDisconnect()
+                try:
+                    if len(msg) > ws_guard.WS_MAX_MESSAGE_BYTES:
+                        await _ws_close(websocket, ws_guard.CLOSE_TOO_BIG, "message_too_large")
+                        return
+                    data = json.loads(msg)
+                    if not isinstance(data, dict):
+                        raise ValueError("message must be a JSON object")
+                    if "target" in data:
+                        requested_target = str(data["target"]).strip().lower()
+                        if requested_target in CLASS_NAMES:
+                            target_shot = requested_target
+                    if "practice_mode" in data:
+                        requested_mode = str(data["practice_mode"]).strip().lower()
+                        if requested_mode in ("no_bat", "with_bat"):
+                            practice_mode = requested_mode
+                    if "stance" in data:
+                        requested_stance = str(data["stance"]).strip()
+                        if requested_stance in ("Right-Hand Batter", "Left-Hand Batter"):
+                            stance = requested_stance
+                    if data.get("image"):
+                        if not isinstance(data["image"], str):
+                            raise ValueError("image must be a base64 string")
+                        latest_image = data["image"]
+                except (ValueError, TypeError):
+                    # malformed JSON (JSONDecodeError is a ValueError), wrong types, or a binary
+                    # frame (queued as ""). Tolerate a glitch; drop a misbehaving client.
+                    bad_frames += 1
+                    if bad_frames >= ws_guard.WS_MAX_BAD_FRAMES:
+                        await _ws_close(websocket, ws_guard.CLOSE_POLICY, "too_many_invalid_messages")
+                        return
+
+            # Cloud mode: decode the client stream from browser / phone
+            if latest_image is not None:
+                try:
+                    img_data = latest_image.split(",", 1)[1] if "," in latest_image else latest_image
                     img_bytes = base64.b64decode(img_data)
-                    np_arr = np.frombuffer(img_bytes, np.uint8)
-                    client_frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-            except (asyncio.TimeoutError, json.JSONDecodeError):
-                pass
+                    ws_guard.check_frame_header(img_bytes)   # refuse oversized frames before decoding
+                    client_frame = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
+                    if client_frame is None:
+                        raise ValueError("undecodable frame")
+                    bad_frames = 0
+                    last_activity = time.monotonic()
+                except ValueError:   # bad base64 (binascii.Error), oversize or corrupt image
+                    client_frame = None
+                    bad_frames += 1
+                    if bad_frames >= ws_guard.WS_MAX_BAD_FRAMES:
+                        await _ws_close(websocket, ws_guard.CLOSE_POLICY, "too_many_invalid_messages")
+                        return
 
             # 2. Acquire Frame (Client stream or Local Hardware Camera)
             if client_frame is not None:
@@ -1564,17 +1689,19 @@ async def websocket_endpoint(websocket: WebSocket):
                     camera = None
                 frame = client_frame
             else:
-                if camera is None:
+                if camera is None and allow_server_camera:
                     try:
                         camera = ThreadedCamera(0)
                     except Exception as cam_err:
                         print(f"[Camera Notice]: {cam_err}")
-                
+                        allow_server_camera = False   # do not retry (and spam the log) every frame
+
                 if camera is not None:
                     ret, frame = camera.read()
                     if not ret or frame is None:
                         await asyncio.sleep(0.01)
                         continue
+                    last_activity = time.monotonic()
                 else:
                     await asyncio.sleep(0.02)
                     continue
@@ -1596,10 +1723,11 @@ async def websocket_endpoint(websocket: WebSocket):
             # 4. Bat Orientation & Blade Angle (Live Willow Mode Only - 0% overhead in No Bat Mode)
             bat_data = None
             if practice_mode == "with_bat":
-                bat_data = extract_bat_telemetry(small_pose_frame, target_shot)
+                bat_data = await asyncio.to_thread(extract_bat_telemetry, small_pose_frame, target_shot)
 
             # 5. MediaPipe Pose & Relative Biomechanics
-            pose_results = pose_engine.process(small_pose_frame) if pose_engine is not None else None
+            # Off the event loop, so one user's frame never stalls everyone else's socket.
+            pose_results = await asyncio.to_thread(pose_session.process, small_pose_frame)
             bio_data = None
 
             if pose_results and pose_results.pose_landmarks:
@@ -1700,6 +1828,11 @@ async def websocket_endpoint(websocket: WebSocket):
     except Exception as e:
         print(f"[WebSocket Loop Exception]: {e}")
     finally:
+        ws_limiter.release(client_ip)
+        if reader_task is not None:
+            reader_task.cancel()
+        if pose_session is not None:
+            pose_session.close()
         if camera is not None:
             try:
                 camera.release()

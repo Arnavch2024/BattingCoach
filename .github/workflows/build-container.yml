@@ -9,6 +9,7 @@ on:
       - 'coach_backend.py'
       - 'biomechanics.py'
       - 'auth.py'
+      - 'ws_guard.py'
       - '.dockerignore'
       - '.github/workflows/build-container.yml'
     tags:
