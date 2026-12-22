@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
+import { cn, fmtAngle } from "@/lib/utils";
 import { PracticeMode, ShotMetadata } from "@/types/coach";
 
 interface CameraViewportProps {
@@ -285,8 +285,8 @@ export function CameraViewport({
                         )}
                       >
                         {liveChecklist.elbow_ok
-                          ? `${elbowAngle.toFixed(0)}° ✓`
-                          : `${elbowAngle.toFixed(0)}°`}
+                          ? `${fmtAngle(elbowAngle)} ✓`
+                          : fmtAngle(elbowAngle)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
@@ -300,8 +300,8 @@ export function CameraViewport({
                         )}
                       >
                         {liveChecklist.knee_ok
-                          ? `${kneeAngle.toFixed(0)}° ✓`
-                          : `${kneeAngle.toFixed(0)}°`}
+                          ? `${fmtAngle(kneeAngle)} ✓`
+                          : fmtAngle(kneeAngle)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">

@@ -126,6 +126,7 @@ CLASS_NAMES = [
 
 from biomechanics import (
     COACHING_TIPS,
+    SwingTracker,
     calculate_3d_angle,
     extract_biometrics,
     get_coaching_feedback,
@@ -213,6 +214,19 @@ try:
 except Exception as e:
     print(f"[Bat Detector] Warning: Could not initialize YOLOv8-OBB model ({e})")
     bat_model = None
+
+def _fit_max_side(img: np.ndarray, max_side: int = 320) -> np.ndarray:
+    """Downscale so the longer side is `max_side`, KEEPING the aspect ratio.
+
+    Squashing every frame to a fixed 320x240 distorted portrait/phone video and made
+    every angle and ratio computed from it wrong.
+    """
+    h, w = img.shape[:2]
+    scale = max_side / float(max(h, w))
+    if scale >= 1.0:
+        return img
+    return cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
+
 
 def extract_bat_telemetry(frame: np.ndarray, target_shot: str) -> Dict:
     """
@@ -1491,16 +1505,13 @@ async def websocket_endpoint(websocket: WebSocket):
     camera = None
     target_shot = "cover"
     practice_mode = "no_bat"  # "no_bat" (shadow practice) or "with_bat" (live willow)
+    stance = "Right-Hand Batter"  # decides the lead side; sent by the client
     frame_buffer = collections.deque(maxlen=NUM_FRAMES)
     smooth_probs = np.ones(len(CLASS_NAMES)) / len(CLASS_NAMES)
-    
-    # Swing motion state machine
-    # States: "IDLE" -> "SWINGING" -> "COMPLETED"
-    swing_state = "IDLE"
-    prev_wrist_pos = None
-    motion_history = collections.deque(maxlen=10)
-    swing_cooldown_until = 0.0
-    
+
+    # Swing detection, per-user calibration and per-swing judging (see biomechanics.py)
+    tracker = SwingTracker()
+
     last_infer_time_ms = 12.0
     frame_idx = 0
     
@@ -1527,6 +1538,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     requested_mode = str(data["practice_mode"]).strip().lower()
                     if requested_mode in ("no_bat", "with_bat"):
                         practice_mode = requested_mode
+                if "stance" in data:
+                    requested_stance = str(data["stance"]).strip()
+                    if requested_stance in ("Right-Hand Batter", "Left-Hand Batter"):
+                        stance = requested_stance
                 
                 # Cloud mode: Decode client stream from browser / phone
                 if "image" in data and data["image"]:
@@ -1574,7 +1589,9 @@ async def websocket_endpoint(websocket: WebSocket):
 
             # 3. Downsampled RGB frame
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            small_pose_frame = cv2.resize(rgb_frame, (320, 240))
+            small_pose_frame = _fit_max_side(rgb_frame, 320)
+            pose_h, pose_w = small_pose_frame.shape[:2]
+            tracker.configure(target_shot, practice_mode)   # no-op unless the drill changed
 
             # 4. Bat Orientation & Blade Angle (Live Willow Mode Only - 0% overhead in No Bat Mode)
             bat_data = None
@@ -1584,7 +1601,6 @@ async def websocket_endpoint(websocket: WebSocket):
             # 5. MediaPipe Pose & Relative Biomechanics
             pose_results = pose_engine.process(small_pose_frame) if pose_engine is not None else None
             bio_data = None
-            wrist_speed = 0.0
 
             if pose_results and pose_results.pose_landmarks:
                 world_lms = pose_results.pose_world_landmarks.landmark if pose_results.pose_world_landmarks else None
@@ -1594,8 +1610,11 @@ async def websocket_endpoint(websocket: WebSocket):
                     world_landmarks=world_lms,
                     bat_data=bat_data,
                     practice_mode=practice_mode,
+                    stance=stance,
+                    frame_size=(pose_w, pose_h),
+                    baseline=tracker.baseline,
                 )
-                
+
                 if bio_data and bio_data.get("body_detected") and mp_draw and mp_pose:
                     # Draw skeleton only when batter is genuinely standing in view
                     mp_draw.draw_landmarks(
@@ -1605,16 +1624,6 @@ async def websocket_endpoint(websocket: WebSocket):
                         mp_draw.DrawingSpec(color=(16, 185, 129), thickness=2, circle_radius=2),
                         mp_draw.DrawingSpec(color=(59, 130, 246), thickness=2)
                     )
-
-                    # Compute wrist motion velocity
-                    curr_pos = bio_data["wrist_pos"]
-                    if prev_wrist_pos is not None:
-                        dx = curr_pos[0] - prev_wrist_pos[0]
-                        dy = curr_pos[1] - prev_wrist_pos[1]
-                        wrist_speed = np.hypot(dx, dy)
-                    prev_wrist_pos = curr_pos
-                    motion_history.append(wrist_speed)
-
 
             # 5. Buffer frame for VideoMAE
             small_frame = cv2.resize(rgb_frame, (IMAGE_SIZE, IMAGE_SIZE))
@@ -1641,26 +1650,17 @@ async def websocket_endpoint(websocket: WebSocket):
             top_shot = CLASS_NAMES[top_idx]
             target_conf = float(smooth_probs[CLASS_NAMES.index(target_shot)])
 
-            # 7. Physical Swing Detection State Machine
+            # 7. Swing detection (fps/scale independent) + judged-over-the-swing feedback
             new_stroke_event = None
-            avg_speed = np.mean(motion_history) if motion_history else 0.0
-
-            if bio_data and bio_data.get("body_detected") and now > swing_cooldown_until:
-                # Detect rapid arm/wrist swing acceleration
-                if swing_state == "IDLE" and avg_speed > 0.045:
-                    swing_state = "SWINGING"
-                
-                # Swing deceleration (follow-through reached)
-                elif swing_state == "SWINGING" and avg_speed < 0.025:
-                    swing_state = "COMPLETED"
-                    
-                    # Generate coaching event for this completed stroke
-                    new_stroke_event = get_coaching_feedback(
-                        top_shot, target_shot, target_conf, bio_data,
-                        bat_data=bat_data, practice_mode=practice_mode
-                    )
-                    swing_cooldown_until = now + 2.0  # 2-second cooldown between strokes
-                    swing_state = "IDLE"
+            swing_summary = tracker.update(bio_data, now)
+            if swing_summary is not None:
+                new_stroke_event = get_coaching_feedback(
+                    top_shot, target_shot, target_conf, swing_summary,
+                    bat_data=bat_data, practice_mode=practice_mode,
+                    top_confidence=float(np.max(smooth_probs)),
+                )
+                # Show the judged-swing metrics (not a single noisy frame) in the HUD.
+                bio_data = swing_summary
 
             # 8. JPEG Compression (only needed when client does not have local camera)
             frame_base64 = None

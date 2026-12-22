@@ -99,6 +99,12 @@ export default function BatCoachDashboard() {
     practiceModeRef.current = practiceMode;
   }, [practiceMode]);
 
+  // Batting stance decides which arm/leg is the lead side on the backend.
+  const stanceRef = useRef<string>(userProfile.stance);
+  useEffect(() => {
+    stanceRef.current = userProfile.stance;
+  }, [userProfile.stance]);
+
   useEffect(() => {
     repeatErrorCountRef.current = repeatErrorCount;
   }, [repeatErrorCount]);
@@ -273,11 +279,7 @@ export default function BatCoachDashboard() {
             });
           });
 
-          [desktopCanvasRef.current, mobileCanvasRef.current].forEach((canvas) => {
-            if (!canvas) return;
-            canvas.width = 320;
-            canvas.height = 240;
-          });
+          // Canvas size follows the real video aspect ratio at each tick (longer side 320px).
           if (streamIntervalRef.current) clearInterval(streamIntervalRef.current);
           streamIntervalRef.current = setInterval(() => {
             const ws = wsRef.current;
@@ -293,14 +295,22 @@ export default function BatCoachDashboard() {
               visibleVideo &&
               canvas
             ) {
+              const scale = 320 / Math.max(visibleVideo.videoWidth, visibleVideo.videoHeight);
+              const frameW = Math.max(1, Math.round(visibleVideo.videoWidth * scale));
+              const frameH = Math.max(1, Math.round(visibleVideo.videoHeight * scale));
+              if (canvas.width !== frameW || canvas.height !== frameH) {
+                canvas.width = frameW;
+                canvas.height = frameH;
+              }
               const ctx = canvas.getContext("2d", { willReadFrequently: true });
               if (ctx) {
-                ctx.drawImage(visibleVideo, 0, 0, 320, 240);
+                ctx.drawImage(visibleVideo, 0, 0, frameW, frameH);
                 const base64Img = canvas.toDataURL("image/jpeg", 0.5);
                 ws.send(JSON.stringify({
                   image: base64Img,
                   target: targetShotRef.current,
                   practice_mode: practiceModeRef.current,
+                  stance: stanceRef.current,
                 }));
               }
             }
@@ -335,6 +345,7 @@ export default function BatCoachDashboard() {
         ws.send(JSON.stringify({
           target: targetShotRef.current,
           practice_mode: practiceModeRef.current,
+          stance: stanceRef.current,
         }));
       };
 
