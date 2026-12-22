@@ -23,7 +23,7 @@ import {
   requestGoogleCalendarAuth,
   insertEventToGoogleCalendar
 } from "@/lib/googleCalendar";
-import { API_BASE_URL } from "@/lib/api-config";
+import { API_BASE_URL, authHeaders } from "@/lib/api-config";
 
 interface TrainingCalendarModalProps {
   isOpen: boolean;
@@ -85,7 +85,7 @@ export function TrainingCalendarModal({
       const activeEmail = userEmail || "athlete@cricketcoach.ai";
       fetch(`${API_BASE_URL}/api/schedule/list?email=${encodeURIComponent(activeEmail)}`, {
         headers: {
-          "X-Athlete-Email": activeEmail,
+          ...authHeaders(activeEmail),
         },
       })
         .then(res => {
@@ -186,7 +186,7 @@ export function TrainingCalendarModal({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Athlete-Email": activeEmail,
+          ...authHeaders(activeEmail),
         },
         body: JSON.stringify({ ...newEvent, athlete_email: activeEmail }),
       }).catch(() => {});
@@ -224,7 +224,7 @@ export function TrainingCalendarModal({
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "X-Athlete-Email": activeEmail,
+            ...authHeaders(activeEmail),
           },
           body: JSON.stringify({ ...target, athlete_email: activeEmail }),
         }).catch(() => {});
@@ -244,7 +244,7 @@ export function TrainingCalendarModal({
       fetch(`${API_BASE_URL}/api/schedule/${id}?email=${encodeURIComponent(activeEmail)}`, {
         method: "DELETE",
         headers: {
-          "X-Athlete-Email": activeEmail,
+          ...authHeaders(activeEmail),
         },
       }).catch(() => {});
     } catch (_) {}

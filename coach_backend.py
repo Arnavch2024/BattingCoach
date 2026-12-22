@@ -542,8 +542,6 @@ def _is_allowed_origin(origin: str) -> bool:
     if not origin:
         return True
     normalized = _normalize_origin(origin)
-    if normalized.endswith(".vercel.app") or normalized.startswith("https://vercel.app"):
-        return True
     if "*" in ALLOWED_ORIGINS:
         return True
     if normalized in {_normalize_origin(o) for o in ALLOWED_ORIGINS}:
@@ -572,6 +570,40 @@ def _enforce_email_scope_or_raise(request_email: str, scope_header_email: Option
     return requested
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Athlete Authentication: Google ID token -> signed session token
+# ──────────────────────────────────────────────────────────────────────────────
+
+import secrets as _secrets
+from fastapi import Depends
+from auth import create_session_token, verify_session_token
+
+GOOGLE_CLIENT_ID = (os.getenv("GOOGLE_CLIENT_ID") or os.getenv("NEXT_PUBLIC_GOOGLE_CLIENT_ID") or "").strip()
+SESSION_SECRET = os.getenv("SESSION_SECRET", "").strip()
+if not SESSION_SECRET:
+    SESSION_SECRET = _secrets.token_hex(32)
+    print("[Auth] WARNING: SESSION_SECRET not set - using an ephemeral secret; all sessions reset on restart.")
+# Legacy dev-only mode: trust the X-Athlete-Email header. NEVER enable in production.
+ALLOW_INSECURE_EMAIL_AUTH = os.getenv("ALLOW_INSECURE_EMAIL_AUTH", "").strip() == "1"
+if ALLOW_INSECURE_EMAIL_AUTH:
+    print("[Auth] WARNING: ALLOW_INSECURE_EMAIL_AUTH=1 - X-Athlete-Email is trusted without verification.")
+
+_VALID_STANCES = ("Right-Hand Batter", "Left-Hand Batter")
+
+async def get_authenticated_email(
+    authorization: Optional[str] = Header(default=None),
+    x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email"),
+) -> str:
+    """Resolves the caller's identity from a verified session token."""
+    if authorization and authorization.startswith("Bearer "):
+        email = verify_session_token(authorization[7:], SESSION_SECRET)
+        if email:
+            return email
+        raise HTTPException(status_code=401, detail="Invalid or expired session. Please sign in again.")
+    if ALLOW_INSECURE_EMAIL_AUTH and x_athlete_email:
+        return x_athlete_email
+    raise HTTPException(status_code=401, detail="Authentication required.")
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Security: Strict CORS Whitelisting, Rate Limiting & HTTP Security Headers
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -589,11 +621,64 @@ else:
 
 app = FastAPI(title="BatCoach AI Pro Backend", version="2.0.0")
 
+class GoogleAuthRequest(BaseModel):
+    credential: str
+    stance: Optional[str] = "Right-Hand Batter"
+
+@app.post("/api/auth/google")
+async def auth_google(req: GoogleAuthRequest):
+    """Verifies a Google ID token server-side and issues a session token."""
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured on the server.")
+    try:
+        from google.oauth2 import id_token
+        from google.auth.transport import requests as g_requests
+        info = await asyncio.to_thread(
+            id_token.verify_oauth2_token, req.credential, g_requests.Request(), GOOGLE_CLIENT_ID
+        )
+    except Exception as e:
+        print(f"[Auth] Google token rejected: {type(e).__name__}")
+        raise HTTPException(status_code=401, detail="Invalid Google credential.")
+    if not info.get("email_verified"):
+        raise HTTPException(status_code=401, detail="Google account email is not verified.")
+
+    email = _normalize_email(info.get("email", ""))
+    name = (info.get("name") or info.get("given_name") or email.split("@")[0])[:255]
+    stance = req.stance if req.stance in _VALID_STANCES else _VALID_STANCES[0]
+
+    def _db_op():
+        conn = get_db_conn()
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+                INSERT INTO athletes (email, name, stance)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, stance = EXCLUDED.stance;
+            """, (email, name, stance))
+            conn.commit()
+            cur.close()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            release_db_conn(conn)
+
+    if DATABASE_URL:
+        try:
+            await asyncio.to_thread(_db_op)
+        except Exception as e:
+            print(f"[Auth] Athlete upsert failed (login continues): {e}")
+
+    return {
+        "success": True,
+        "token": create_session_token(email, SESSION_SECRET),
+        "athlete": {"email": email, "name": name, "avatar": info.get("picture"), "stance": stance},
+    }
+
 # 1. Strict CORS Whitelisting (RFC Compliant with allow_credentials=True)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"^https://.*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
@@ -677,7 +762,7 @@ async def health():
     }
 
 @app.post("/api/athlete/sync")
-async def sync_athlete(req: AthleteSyncRequest, x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email")):
+async def sync_athlete(req: AthleteSyncRequest, x_athlete_email: str = Depends(get_authenticated_email)):
     req.email = _enforce_email_scope_or_raise(req.email, x_athlete_email, "athlete email")
     def _db_op():
         conn = get_db_conn()
@@ -715,7 +800,7 @@ async def sync_athlete(req: AthleteSyncRequest, x_athlete_email: Optional[str] =
         return {"success": False, "error": "Unable to save or fetch athlete profile."}
 
 @app.post("/api/sessions/save")
-async def save_session(req: PracticeSessionSaveRequest, x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email")):
+async def save_session(req: PracticeSessionSaveRequest, x_athlete_email: str = Depends(get_authenticated_email)):
     req.athlete_email = _enforce_email_scope_or_raise(req.athlete_email, x_athlete_email, "athlete_email")
     def _db_op():
         conn = get_db_conn()
@@ -768,7 +853,7 @@ async def save_session(req: PracticeSessionSaveRequest, x_athlete_email: Optiona
         return {"success": False, "error": "Unable to save practice session."}
 
 @app.get("/api/sessions/history")
-async def get_session_history(email: str, x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email")):
+async def get_session_history(email: str, x_athlete_email: str = Depends(get_authenticated_email)):
     email = _enforce_email_scope_or_raise(email, x_athlete_email, "email")
     def _db_op():
         conn = get_db_conn()
@@ -807,7 +892,7 @@ async def get_session_history(email: str, x_athlete_email: Optional[str] = Heade
         return {"success": False, "error": "Unable to load session history.", "sessions": []}
 
 @app.get("/api/stats")
-async def get_stats(email: str, x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email")):
+async def get_stats(email: str, x_athlete_email: str = Depends(get_authenticated_email)):
     email = _enforce_email_scope_or_raise(email, x_athlete_email, "email")
     def _db_op():
         conn = get_db_conn()
@@ -843,7 +928,7 @@ async def get_stats(email: str, x_athlete_email: Optional[str] = Header(default=
         return {"success": False, "error": "Unable to load player statistics."}
 
 @app.post("/api/schedule/sync")
-async def sync_schedule(req: ScheduleSyncRequest, x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email")):
+async def sync_schedule(req: ScheduleSyncRequest, x_athlete_email: str = Depends(get_authenticated_email)):
     if req.athlete_email is None:
         raise HTTPException(status_code=422, detail="athlete_email is required.")
     req.athlete_email = _enforce_email_scope_or_raise(req.athlete_email, x_athlete_email, "athlete_email")
@@ -888,7 +973,7 @@ async def sync_schedule(req: ScheduleSyncRequest, x_athlete_email: Optional[str]
         return {"success": False, "error": "Unable to sync training schedule."}
 
 @app.get("/api/schedule/list")
-async def list_schedule(email: str, x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email")):
+async def list_schedule(email: str, x_athlete_email: str = Depends(get_authenticated_email)):
     email = _enforce_email_scope_or_raise(email, x_athlete_email, "email")
     def _db_op():
         conn = get_db_conn()
@@ -930,7 +1015,7 @@ async def list_schedule(email: str, x_athlete_email: Optional[str] = Header(defa
         return {"success": False, "error": "Unable to load training schedule list.", "schedules": []}
 
 @app.delete("/api/schedule/{schedule_id}")
-async def delete_schedule(schedule_id: str, email: str, x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email")):
+async def delete_schedule(schedule_id: str, email: str, x_athlete_email: str = Depends(get_authenticated_email)):
     email = _enforce_email_scope_or_raise(email, x_athlete_email, "email")
     def _db_op():
         conn = get_db_conn()
