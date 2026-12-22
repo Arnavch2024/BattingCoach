@@ -65,7 +65,7 @@ import mediapipe as mp
 import numpy as np
 import torch
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Response, Header, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Response, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -1087,110 +1087,90 @@ async def delete_schedule(schedule_id: str, email: str, x_athlete_email: str = D
 # Admin Dashboard Security: Token Authentication & Brute-Force Protection
 # ──────────────────────────────────────────────────────────────────────────────
 
-import hashlib
-import secrets
-from fastapi import Depends
+import admin_auth
+from admin_auth import AdminAuthError, AdminIdentity
 
-# Admin API Token — set in .env. If not set, admin endpoints are fully locked.
-ADMIN_API_TOKEN = os.getenv("ADMIN_API_TOKEN", "")
-if not ADMIN_API_TOKEN:
-    print("[Admin Security] WARNING: ADMIN_API_TOKEN not set in .env — admin endpoints will reject all requests.")
+# Admin console access (see admin_auth.py): a Google session whose verified email is in
+# ADMIN_EMAILS, or the break-glass ADMIN_API_TOKEN. With neither set the console is locked.
+ADMIN_API_TOKEN = os.getenv("ADMIN_API_TOKEN", "").strip()
+ADMIN_EMAILS = admin_auth.parse_admin_emails(os.getenv("ADMIN_EMAILS"))
+try:
+    _admin_hours = float(os.getenv("ADMIN_SESSION_MAX_HOURS", "24"))
+except ValueError:
+    _admin_hours = 24.0
+ADMIN_SESSION_MAX_AGE = (_admin_hours if _admin_hours > 0 else 24.0) * 3600
+if not ADMIN_API_TOKEN and not ADMIN_EMAILS:
+    print("[Admin Security] WARNING: neither ADMIN_EMAILS nor ADMIN_API_TOKEN is set - admin endpoints reject every request.")
 else:
-    print("[Admin Security] Admin API token configured. Admin endpoints are protected.")
+    print(f"[Admin Security] Admin access: google_admins={len(ADMIN_EMAILS)} access_key={'on' if ADMIN_API_TOKEN else 'off'}")
 
-# Brute-force protection: max 5 failed attempts per IP, 5-minute lockout
-_admin_auth_failures: Dict[str, List[float]] = {}
-_ADMIN_MAX_FAILURES = 5
-_ADMIN_LOCKOUT_SECONDS = 300  # 5 minutes
+# Failed access-key attempts only (never missing credentials or non-admin Google users).
+_admin_failures = admin_auth.FailureTracker()
 
-def _check_admin_lockout(client_ip: str) -> bool:
-    """Returns True if the IP is locked out due to too many failed auth attempts."""
-    now = time.time()
-    attempts = _admin_auth_failures.get(client_ip, [])
-    # Prune old attempts
-    attempts = [t for t in attempts if now - t < _ADMIN_LOCKOUT_SECONDS]
-    _admin_auth_failures[client_ip] = attempts
-    return len(attempts) >= _ADMIN_MAX_FAILURES
 
-def _record_admin_failure(client_ip: str):
-    """Record a failed admin auth attempt."""
-    now = time.time()
-    if client_ip not in _admin_auth_failures:
-        _admin_auth_failures[client_ip] = []
-    _admin_auth_failures[client_ip].append(now)
+def _admin_audit(event: str, **fields) -> None:
+    """One JSON line per admin request/denial, so the container logs show who did what."""
+    print("[Admin Audit] " + json.dumps({"event": event, **fields}, default=str))
 
-def _clear_admin_failures(client_ip: str):
-    """Clear failed attempts on successful auth."""
-    _admin_auth_failures.pop(client_ip, None)
 
-async def verify_admin_token(
+def _admin_authenticate(request: Request, authorization: Optional[str]) -> AdminIdentity:
+    ip = _request_ip(request)
+    if not ADMIN_API_TOKEN and not ADMIN_EMAILS:
+        raise HTTPException(status_code=503, detail="Admin access is not configured on the server.")
+    try:
+        identity = admin_auth.authenticate_admin(
+            authorization,
+            client_key=ip,
+            session_secret=SESSION_SECRET,
+            admin_emails=ADMIN_EMAILS,
+            static_token=ADMIN_API_TOKEN,
+            tracker=_admin_failures,
+            max_session_age=ADMIN_SESSION_MAX_AGE,
+        )
+    except AdminAuthError as exc:
+        _admin_audit("deny", status=exc.status, ip=ip, path=request.url.path, reason=exc.detail)
+        headers = {"Retry-After": str(_admin_failures.retry_after(ip))} if exc.status == 429 else None
+        raise HTTPException(status_code=exc.status, detail=exc.detail, headers=headers)
+    _admin_audit("allow", method=identity.method, who=identity.who, ip=ip,
+                 verb=request.method, path=request.url.path)
+    return identity
+
+
+async def require_admin(
     request: Request,
+    response: Response,
     authorization: Optional[str] = Header(default=None),
-):
+) -> AdminIdentity:
     """FastAPI dependency that enforces admin authentication on protected endpoints."""
-    client_ip = _request_ip(request)
-
-    # Check lockout
-    if _check_admin_lockout(client_ip):
-        raise HTTPException(
-            status_code=429,
-            detail="Too many failed authentication attempts. Try again in 5 minutes.",
-        )
-
-    # Token must be configured
-    if not ADMIN_API_TOKEN:
-        raise HTTPException(
-            status_code=503,
-            detail="Admin access is not configured. Set ADMIN_API_TOKEN in .env.",
-        )
-
-    # Validate Bearer token
-    if not authorization or not authorization.startswith("Bearer "):
-        _record_admin_failure(client_ip)
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header.")
-
-    provided_token = authorization[7:]  # Strip "Bearer "
-    # Constant-time comparison to prevent timing attacks
-    if not secrets.compare_digest(provided_token, ADMIN_API_TOKEN):
-        _record_admin_failure(client_ip)
-        raise HTTPException(status_code=403, detail="Invalid admin token.")
-
-    _clear_admin_failures(client_ip)
-    return True
+    response.headers["Cache-Control"] = "no-store"   # athlete emails / PII: never cache
+    return _admin_authenticate(request, authorization)
 
 
 @app.post("/api/admin/verify")
 async def admin_verify_token(request: Request, authorization: Optional[str] = Header(default=None)):
-    """Verify admin token for frontend login gate. Returns success/failure."""
-    client_ip = _request_ip(request)
-
-    if _check_admin_lockout(client_ip):
+    """Tells the console whether the presented credential grants admin access."""
+    try:
+        identity = _admin_authenticate(request, authorization)
+    except HTTPException as exc:
         return JSONResponse(
-            status_code=429,
-            content={"success": False, "error": "Too many failed attempts. Locked for 5 minutes."},
+            status_code=exc.status_code,
+            content={"success": False, "error": exc.detail},
+            headers=exc.headers,
         )
+    return {
+        "success": True,
+        "method": identity.method,
+        "email": identity.who if identity.method == "google" else None,
+    }
 
-    if not ADMIN_API_TOKEN:
-        return JSONResponse(
-            status_code=503,
-            content={"success": False, "error": "ADMIN_API_TOKEN not configured on server."},
-        )
 
-    if not authorization or not authorization.startswith("Bearer "):
-        _record_admin_failure(client_ip)
-        return JSONResponse(status_code=401, content={"success": False, "error": "Missing token."})
-
-    provided_token = authorization[7:]
-    if not secrets.compare_digest(provided_token, ADMIN_API_TOKEN):
-        _record_admin_failure(client_ip)
-        remaining = _ADMIN_MAX_FAILURES - len(_admin_auth_failures.get(client_ip, []))
-        return JSONResponse(
-            status_code=403,
-            content={"success": False, "error": f"Invalid token. {max(0, remaining)} attempts remaining."},
-        )
-
-    _clear_admin_failures(client_ip)
-    return {"success": True, "message": "Authenticated as admin."}
+async def _admin_query(name: str, db_op):
+    """Run a DB read for the console. A failure is a 503 - never a quiet 'success' with zeros."""
+    try:
+        return await asyncio.to_thread(db_op)
+    except Exception as e:
+        print(f"[Admin Error] {name} failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=503, detail=f"Unable to load {name}.")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1198,7 +1178,7 @@ async def admin_verify_token(request: Request, authorization: Optional[str] = He
 # ──────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/admin/overview")
-async def admin_overview(_auth: bool = Depends(verify_admin_token)):
+async def admin_overview(_admin: AdminIdentity = Depends(require_admin)):
     """Global KPIs for the Head Coach cockpit: total athletes, sessions, reps, accuracy, avg confidence."""
     def _db_op():
         conn = get_db_conn()
@@ -1241,20 +1221,12 @@ async def admin_overview(_auth: bool = Depends(verify_admin_token)):
             }
         finally:
             release_db_conn(conn)
-    try:
-        data = await asyncio.to_thread(_db_op)
-        return {"success": True, "overview": data}
-    except Exception as e:
-        print(f"[Admin Error] overview failed: {e}")
-        return {"success": True, "overview": {
-            "athlete_count": 0, "total_sessions": 0, "total_reps": 0,
-            "successful_reps": 0, "accuracy": 0.0, "best_streak": 0,
-            "avg_confidence": 0.0, "total_practice_hours": 0.0,
-        }, "fallback": True, "error": "Unable to load overview telemetry."}
+    data = await _admin_query("overview", _db_op)
+    return {"success": True, "overview": data}
 
 
 @app.get("/api/admin/shot-distribution")
-async def admin_shot_distribution(_auth: bool = Depends(verify_admin_token)):
+async def admin_shot_distribution(_admin: AdminIdentity = Depends(require_admin)):
     """Shot popularity matrix: how many sessions per target_shot, with accuracy."""
     def _db_op():
         conn = get_db_conn()
@@ -1288,16 +1260,12 @@ async def admin_shot_distribution(_auth: bool = Depends(verify_admin_token)):
             ]
         finally:
             release_db_conn(conn)
-    try:
-        data = await asyncio.to_thread(_db_op)
-        return {"success": True, "distribution": data}
-    except Exception as e:
-        print(f"[Admin Error] shot-distribution failed: {e}")
-        return {"success": True, "distribution": [], "fallback": True, "error": "Unable to load shot distribution."}
+    data = await _admin_query("shot distribution", _db_op)
+    return {"success": True, "distribution": data}
 
 
 @app.get("/api/admin/flaw-hotspots")
-async def admin_flaw_hotspots(_auth: bool = Depends(verify_admin_token)):
+async def admin_flaw_hotspots(_admin: AdminIdentity = Depends(require_admin)):
     """Biomechanical flaw frequency from stroke_telemetry_logs where status != 'success'."""
     def _db_op():
         conn = get_db_conn()
@@ -1333,21 +1301,22 @@ async def admin_flaw_hotspots(_auth: bool = Depends(verify_admin_token)):
             ]
         finally:
             release_db_conn(conn)
-    try:
-        data = await asyncio.to_thread(_db_op)
-        return {"success": True, "hotspots": data}
-    except Exception as e:
-        print(f"[Admin Error] flaw-hotspots failed: {e}")
-        return {"success": True, "hotspots": [], "fallback": True, "error": "Unable to load hotspots right now."}
+    data = await _admin_query("flaw hotspots", _db_op)
+    return {"success": True, "hotspots": data}
 
 
 @app.get("/api/admin/athletes")
-async def admin_athletes(_auth: bool = Depends(verify_admin_token)):
-    """Full athlete roster with aggregated practice stats per athlete."""
+async def admin_athletes(
+    limit: int = Query(500, ge=1, le=2000),
+    _admin: AdminIdentity = Depends(require_admin),
+):
+    """Athlete roster (most active first, capped at `limit`) with aggregated practice stats."""
     def _db_op():
         conn = get_db_conn()
         try:
             cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM athletes;")
+            total = int(cur.fetchone()[0] or 0)
             cur.execute("""
                 SELECT
                     a.id, a.email, a.name, a.stance, a.experience_level, a.created_at,
@@ -1360,11 +1329,12 @@ async def admin_athletes(_auth: bool = Depends(verify_admin_token)):
                 FROM athletes a
                 LEFT JOIN practice_sessions ps ON a.email = ps.athlete_email
                 GROUP BY a.id, a.email, a.name, a.stance, a.experience_level, a.created_at
-                ORDER BY session_count DESC;
-            """)
+                ORDER BY session_count DESC, a.id
+                LIMIT %s;
+            """, (limit,))
             rows = cur.fetchall()
             cur.close()
-            return [
+            return total, [
                 {
                     "id": r[0],
                     "email": r[1],
@@ -1384,16 +1354,12 @@ async def admin_athletes(_auth: bool = Depends(verify_admin_token)):
             ]
         finally:
             release_db_conn(conn)
-    try:
-        data = await asyncio.to_thread(_db_op)
-        return {"success": True, "athletes": data}
-    except Exception as e:
-        print(f"[Admin Error] athletes failed: {e}")
-        return {"success": True, "athletes": [], "fallback": True, "error": "Unable to load athlete roster."}
+    total, data = await _admin_query("athlete roster", _db_op)
+    return {"success": True, "athletes": data, "total": total, "truncated": total > len(data)}
 
 
 @app.get("/api/admin/sessions/recent")
-async def admin_recent_sessions(_auth: bool = Depends(verify_admin_token)):
+async def admin_recent_sessions(_admin: AdminIdentity = Depends(require_admin)):
     """Most recent practice sessions across all athletes (for the session feed)."""
     def _db_op():
         conn = get_db_conn()
@@ -1429,16 +1395,12 @@ async def admin_recent_sessions(_auth: bool = Depends(verify_admin_token)):
             ]
         finally:
             release_db_conn(conn)
-    try:
-        data = await asyncio.to_thread(_db_op)
-        return {"success": True, "sessions": data}
-    except Exception as e:
-        print(f"[Admin Error] recent-sessions failed: {e}")
-        return {"success": True, "sessions": [], "fallback": True, "error": "Unable to load recent sessions."}
+    data = await _admin_query("recent sessions", _db_op)
+    return {"success": True, "sessions": data}
 
 
 @app.get("/api/admin/timeline")
-async def admin_timeline(_auth: bool = Depends(verify_admin_token)):
+async def admin_timeline(_admin: AdminIdentity = Depends(require_admin)):
     """Daily aggregated metrics for time-series charts (last 30 days)."""
     def _db_op():
         conn = get_db_conn()
@@ -1471,12 +1433,8 @@ async def admin_timeline(_auth: bool = Depends(verify_admin_token)):
             ]
         finally:
             release_db_conn(conn)
-    try:
-        data = await asyncio.to_thread(_db_op)
-        return {"success": True, "timeline": data}
-    except Exception as e:
-        print(f"[Admin Error] timeline failed: {e}")
-        return {"success": True, "timeline": [], "fallback": True, "error": "Unable to load timeline analytics."}
+    data = await _admin_query("timeline", _db_op)
+    return {"success": True, "timeline": data}
 
 
 def _monitoring_json(url: str, headers: dict) -> object:
@@ -1496,9 +1454,27 @@ async def _monitoring_provider(name: str, url: str, headers: dict, items_key: st
         return {"provider": name, "status": "error", "message": "Could not fetch data from provider.", "items": []}
 
 
+MONITORING_TTL_SECONDS = float(os.getenv("ADMIN_MONITORING_TTL_SECONDS", "60") or 60)
+_monitoring_cache = {"at": 0.0, "data": None}
+_monitoring_lock = asyncio.Lock()
+
+
 @app.get("/api/admin/observability")
-async def admin_observability(_auth: bool = Depends(verify_admin_token)):
-    """Fetch recent monitoring data using server-only provider credentials."""
+async def admin_observability(_admin: AdminIdentity = Depends(require_admin)):
+    """Recent monitoring data from server-only provider credentials, cached briefly.
+
+    The dashboard polls; without the cache every open tab fanned out to Sentry, Datadog and
+    PostHog each time and could exhaust their rate limits.
+    """
+    async with _monitoring_lock:
+        if _monitoring_cache["data"] is not None and time.monotonic() - _monitoring_cache["at"] < MONITORING_TTL_SECONDS:
+            return {"providers": _monitoring_cache["data"], "cached": True}
+        providers = await _fetch_monitoring_providers()
+        _monitoring_cache.update(at=time.monotonic(), data=providers)
+    return {"providers": providers}
+
+
+async def _fetch_monitoring_providers():
     jobs = []
     if os.getenv("SENTRY_AUTH_TOKEN") and os.getenv("SENTRY_ORG") and os.getenv("SENTRY_PROJECT"):
         url = f"https://sentry.io/api/0/projects/{os.getenv('SENTRY_ORG')}/{os.getenv('SENTRY_PROJECT')}/issues/?statsPeriod=24h&limit=10"
@@ -1522,7 +1498,7 @@ async def admin_observability(_auth: bool = Depends(verify_admin_token)):
         jobs.append(_monitoring_provider("PostHog", url, {"Authorization": f"Bearer {ph_key}"}, "results"))
     else:
         jobs.append(asyncio.sleep(0, result={"provider": "PostHog", "status": "not_configured", "message": "Set POSTHOG_PERSONAL_API_KEY and POSTHOG_PROJECT_ID to fetch recent events.", "items": []}))
-    return {"providers": await asyncio.gather(*jobs)}
+    return list(await asyncio.gather(*jobs))
 
 
 ws_limiter = ws_guard.ConnectionLimiter()

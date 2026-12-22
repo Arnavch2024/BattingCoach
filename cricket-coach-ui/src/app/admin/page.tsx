@@ -15,6 +15,12 @@ import { AthleteRosterTab } from "./components/AthleteRosterTab";
 import { RecentSessionsTab } from "./components/RecentSessionsTab";
 import { InfrastructureTab } from "./components/InfrastructureTab";
 import { MonitoringTab } from "./components/MonitoringTab";
+import { API_BASE_URL, SESSION_STORAGE_KEY, getSessionToken } from "@/lib/api-config";
+
+const ADMIN_KEY_STORAGE = "batcoach_admin_token"; // break-glass key, this tab only
+const POLL_INTERVAL_MS = 30_000;
+
+type VerifyResult = { ok: boolean; status: number; error?: string };
 
 export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState<TabId>("overview");
@@ -23,198 +29,219 @@ export default function AdminDashboardPage() {
   const [shotDist, setShotDist] = useState<ShotDistribution[]>([]);
   const [flaws, setFlaws] = useState<FlawHotspot[]>([]);
   const [athletes, setAthletes] = useState<Athlete[]>([]);
+  const [athletesMeta, setAthletesMeta] = useState<{ total: number; truncated: boolean } | null>(null);
   const [sessions, setSessions] = useState<RecentSession[]>([]);
   const [timeline, setTimeline] = useState<TimelineDay[]>([]);
   const [monitoring, setMonitoring] = useState<MonitoringProvider[] | null>(null);
   const [monitoringError, setMonitoringError] = useState<string | null>(null);
+  const [dataIssues, setDataIssues] = useState<string[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<string>("Loading...");
 
   // Security & Authentication State
   const [authToken, setAuthToken] = useState<string>("");
+  const [authMethod, setAuthMethod] = useState<"google" | "token" | null>(null);
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [inputToken, setInputToken] = useState<string>("");
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
 
-  const apiUrl =
-    typeof window !== "undefined"
-      ? process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8888"
-      : "http://127.0.0.1:8888";
+  const apiUrl = API_BASE_URL;
 
-  // Verify token against backend
-  const verifyToken = useCallback(
-    async (token: string, silent = false) => {
-      if (!silent) setIsVerifying(true);
-      setAuthError(null);
+  // Ask the backend whether this credential grants admin access. The backend is the only
+  // judge: nothing here decides who is an admin.
+  const verifyCredential = useCallback(
+    async (credential: string, kind: "session" | "token"): Promise<VerifyResult> => {
       try {
         const res = await fetch(`${apiUrl}/api/admin/verify`, {
           method: "POST",
-          headers: {
-            Authorization: `Bearer ${token.trim()}`,
-            "Content-Type": "application/json",
-          },
+          headers: { Authorization: `Bearer ${credential}` },
         });
-        const data = await res.json();
-        // The FastAPI verification endpoint returns { success: true }.
-        // Accept the older admin flag too for compatibility with alternate backends.
-        if (res.ok && (data.success === true || data.admin === true)) {
-          const cleaned = token.trim();
-          setAuthToken(cleaned);
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success === true) {
+          setAuthToken(credential);
+          setAuthMethod(data.method === "google" ? "google" : "token");
+          setAdminEmail(typeof data.email === "string" ? data.email : null);
+          setAuthError(null);
+          setAuthNotice(null);
           setIsAuthenticated(true);
-          if (typeof window !== "undefined") {
-            sessionStorage.setItem("batcoach_admin_token", cleaned);
-          }
-        } else {
-          if (!silent) {
-            setAuthError(data.error || "Authentication failed. Invalid admin token.");
-          }
-          setIsAuthenticated(false);
-          if (typeof window !== "undefined") {
-            sessionStorage.removeItem("batcoach_admin_token");
-          }
+          if (kind === "token") sessionStorage.setItem(ADMIN_KEY_STORAGE, credential);
+          return { ok: true, status: res.status };
         }
+        return { ok: false, status: res.status, error: typeof data.error === "string" ? data.error : undefined };
       } catch {
-        if (!silent) {
-          setAuthError("Failed to reach backend server at " + apiUrl);
-        }
-        setIsAuthenticated(false);
-      } finally {
-        if (!silent) setIsVerifying(false);
+        return { ok: false, status: 0, error: `Could not reach the backend at ${apiUrl}.` };
       }
     },
     [apiUrl]
   );
 
-  // Check stored token on initial mount
+  // On load: prefer the Google session from the main site, then a key saved for this tab.
   useEffect(() => {
-    const stored =
-      typeof window !== "undefined"
-        ? sessionStorage.getItem("batcoach_admin_token")
-        : null;
-    if (stored) {
-      verifyToken(stored, true);
-    } else {
-      setIsAuthenticated(false);
-    }
-  }, [verifyToken]);
+    let cancelled = false;
+    (async () => {
+      const session = getSessionToken();
+      if (session) {
+        const r = await verifyCredential(session, "session");
+        if (cancelled || r.ok) return;
+        if (r.status === 403) {
+          setAuthNotice("You are signed in with Google, but this account is not on the admin list.");
+        } else if (r.status === 0) {
+          setAuthError(r.error ?? null);
+        } else if (r.error) {
+          setAuthNotice(r.error);
+        }
+      }
+      const stored = sessionStorage.getItem(ADMIN_KEY_STORAGE);
+      if (stored) {
+        const r = await verifyCredential(stored, "token");
+        if (cancelled || r.ok) return;
+        sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+      }
+      if (!cancelled) setIsAuthenticated(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [verifyCredential]);
 
   const handleLogout = () => {
     setAuthToken("");
+    setAuthMethod(null);
+    setAdminEmail(null);
     setIsAuthenticated(false);
     setInputToken("");
     setAuthError(null);
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem("batcoach_admin_token");
+    setAuthNotice(null);
+    sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+    if (authMethod === "google") {
+      // The admin session IS the app session: signing out here signs out of the app too.
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      localStorage.removeItem("batcoach_user");
     }
   };
 
-  const handleAuthSubmit = (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputToken.trim()) return;
-    verifyToken(inputToken.trim(), false);
+    const key = inputToken.trim();
+    if (!key) return;
+    setIsVerifying(true);
+    setAuthError(null);
+    const r = await verifyCredential(key, "token");
+    if (!r.ok) setAuthError(r.error || "Authentication failed.");
+    setIsVerifying(false);
   };
 
-  const fetchAll = useCallback(async () => {
-    if (!authToken) return;
-    setIsRefreshing(true);
-    const t0 = performance.now();
-    const headers = {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authToken}`,
-    };
-    const opts: RequestInit = { method: "GET", headers, signal: AbortSignal.timeout(8000) };
+  const fetchAll = useCallback(
+    async (force = false) => {
+      if (!authToken) return;
+      // Do not poll (and keep the backend awake, and hit the monitoring APIs) from a background tab.
+      if (!force && typeof document !== "undefined" && document.hidden) return;
+      setIsRefreshing(true);
+      const t0 = performance.now();
+      const opts: RequestInit = {
+        method: "GET",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+        signal: AbortSignal.timeout(8000),
+      };
+      const get = (path: string) => fetch(`${apiUrl}${path}`, opts);
+      const issues: string[] = [];
 
-    try {
-      const [
-        healthRes,
-        overviewRes,
-        shotsRes,
-        flawsRes,
-        athletesRes,
-        sessionsRes,
-        timelineRes,
-        monitoringRes,
-      ] = await Promise.allSettled([
-        fetch(`${apiUrl}/health`, { method: "GET", signal: AbortSignal.timeout(8000) }),
-        fetch(`${apiUrl}/api/admin/overview`, opts),
-        fetch(`${apiUrl}/api/admin/shot-distribution`, opts),
-        fetch(`${apiUrl}/api/admin/flaw-hotspots`, opts),
-        fetch(`${apiUrl}/api/admin/athletes`, opts),
-        fetch(`${apiUrl}/api/admin/sessions/recent`, opts),
-        fetch(`${apiUrl}/api/admin/timeline`, opts),
-        fetch(`${apiUrl}/api/admin/observability`, opts),
-      ]);
+      try {
+        // The first admin call goes out on its own. If the credential was revoked or has
+        // expired we stop here instead of sending six more requests that would all be rejected.
+        const [healthRes, overviewRes] = await Promise.allSettled([
+          fetch(`${apiUrl}/health`, { method: "GET", signal: AbortSignal.timeout(8000) }),
+          get("/api/admin/overview"),
+        ]);
 
-      const pingMs = Math.round(performance.now() - t0);
+        const pingMs = Math.round(performance.now() - t0);
+        if (healthRes.status === "fulfilled" && healthRes.value.ok) {
+          const d = await healthRes.value.json();
+          setHealth({ ...d, pingMs });
+        } else {
+          setHealth({ status: "offline", pingMs });
+        }
 
-      if (healthRes.status === "fulfilled" && healthRes.value.ok) {
-        const d = await healthRes.value.json();
-        setHealth({ ...d, pingMs });
-      } else {
-        setHealth({ status: "offline", pingMs });
-      }
+        if (overviewRes.status === "fulfilled" && [401, 403, 429].includes(overviewRes.value.status)) {
+          sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+          setIsAuthenticated(false);
+          setAuthError(
+            overviewRes.value.status === 429
+              ? "Too many failed attempts from this address. Try again in a few minutes."
+              : "Admin access ended (session expired or access revoked). Please sign in again."
+          );
+          return;
+        }
 
-      if (
-        overviewRes.status === "fulfilled" &&
-        (overviewRes.value.status === 401 || overviewRes.value.status === 403)
-      ) {
-        setIsAuthenticated(false);
-        setAuthError("Session expired or token rejected. Please re-authenticate.");
-        return;
-      }
+        const rest = await Promise.allSettled([
+          get("/api/admin/shot-distribution"),
+          get("/api/admin/flaw-hotspots"),
+          get("/api/admin/athletes"),
+          get("/api/admin/sessions/recent"),
+          get("/api/admin/timeline"),
+          get("/api/admin/observability"),
+        ]);
+        const [shotsRes, flawsRes, athletesRes, sessionsRes, timelineRes, monitoringRes] = rest;
 
-      if (overviewRes.status === "fulfilled" && overviewRes.value.ok) {
-        const d = await overviewRes.value.json();
-        if (d.overview) setOverview(d.overview);
+        // A failed call keeps the last good data on screen and is reported in the banner,
+        // instead of being shown as zeros.
+        const load = async <T,>(label: string, res: PromiseSettledResult<Response>, apply: (data: T) => void) => {
+          if (res.status !== "fulfilled") {
+            issues.push(`${label}: no response`);
+          } else if (!res.value.ok) {
+            issues.push(`${label}: HTTP ${res.value.status}`);
+          } else {
+            apply((await res.value.json()) as T);
+          }
+        };
+
+        await load<{ overview?: OverviewData }>("Overview", overviewRes, (d) => d.overview && setOverview(d.overview));
+        await load<{ distribution?: ShotDistribution[] }>("Shots", shotsRes, (d) => d.distribution && setShotDist(d.distribution));
+        await load<{ hotspots?: FlawHotspot[] }>("Flaws", flawsRes, (d) => d.hotspots && setFlaws(d.hotspots));
+        await load<{ athletes?: Athlete[]; total?: number; truncated?: boolean }>("Athletes", athletesRes, (d) => {
+          if (!d.athletes) return;
+          setAthletes(d.athletes);
+          setAthletesMeta({ total: d.total ?? d.athletes.length, truncated: !!d.truncated });
+        });
+        await load<{ sessions?: RecentSession[] }>("Sessions", sessionsRes, (d) => d.sessions && setSessions(d.sessions));
+        await load<{ timeline?: TimelineDay[] }>("Timeline", timelineRes, (d) => d.timeline && setTimeline(d.timeline));
+
+        if (monitoringRes.status === "fulfilled" && monitoringRes.value.ok) {
+          const d = await monitoringRes.value.json();
+          setMonitoring(d.providers || []);
+          setMonitoringError(null);
+        } else if (monitoringRes.status === "fulfilled") {
+          setMonitoringError(`The backend could not load monitoring data (HTTP ${monitoringRes.value.status}).`);
+        } else {
+          setMonitoringError("Could not reach the backend monitoring endpoint. Check the backend connection and refresh.");
+        }
+      } catch {
+        setHealth(null);
+        issues.push("The backend did not respond");
+      } finally {
+        setDataIssues(issues);
+        setIsRefreshing(false);
+        setLastRefreshed(new Date().toLocaleTimeString());
       }
-      if (shotsRes.status === "fulfilled" && shotsRes.value.ok) {
-        const d = await shotsRes.value.json();
-        if (d.distribution) setShotDist(d.distribution);
-      }
-      if (flawsRes.status === "fulfilled" && flawsRes.value.ok) {
-        const d = await flawsRes.value.json();
-        if (d.hotspots) setFlaws(d.hotspots);
-      }
-      if (athletesRes.status === "fulfilled" && athletesRes.value.ok) {
-        const d = await athletesRes.value.json();
-        if (d.athletes) setAthletes(d.athletes);
-      }
-      if (sessionsRes.status === "fulfilled" && sessionsRes.value.ok) {
-        const d = await sessionsRes.value.json();
-        if (d.sessions) setSessions(d.sessions);
-      }
-      if (timelineRes.status === "fulfilled" && timelineRes.value.ok) {
-        const d = await timelineRes.value.json();
-        if (d.timeline) setTimeline(d.timeline);
-      }
-      if (monitoringRes.status === "fulfilled" && monitoringRes.value.ok) {
-        const d = await monitoringRes.value.json();
-        setMonitoring(d.providers || []);
-        setMonitoringError(null);
-      } else if (monitoringRes.status === "fulfilled") {
-        setMonitoringError(
-          monitoringRes.value.status === 404
-            ? "The backend deployment is missing the monitoring endpoint. Redeploy the latest backend, then refresh."
-            : `The backend could not load monitoring data (HTTP ${monitoringRes.value.status}).`
-        );
-      } else {
-        setMonitoringError("Could not reach the backend monitoring endpoint. Check the backend connection and refresh.");
-      }
-    } catch {
-      setHealth(null);
-    } finally {
-      setIsRefreshing(false);
-      setLastRefreshed(new Date().toLocaleTimeString());
-    }
-  }, [apiUrl, authToken]);
+    },
+    [apiUrl, authToken]
+  );
 
   useEffect(() => {
-    if (isAuthenticated && authToken) {
-      fetchAll();
-      const interval = setInterval(fetchAll, 15000);
-      return () => clearInterval(interval);
-    }
+    if (!isAuthenticated || !authToken) return;
+    fetchAll(true);
+    const interval = setInterval(() => fetchAll(), POLL_INTERVAL_MS);
+    const onVisible = () => {
+      if (!document.hidden) fetchAll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [fetchAll, isAuthenticated, authToken]);
 
   const isOnline = health?.status === "online";
@@ -229,8 +256,9 @@ export default function AdminDashboardPage() {
         isRefreshing={isRefreshing}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onRefresh={fetchAll}
+        onRefresh={() => fetchAll(true)}
         onLogout={handleLogout}
+        identity={authMethod === "google" ? adminEmail : authMethod === "token" ? "Access key" : null}
       />
 
       {/* Auth Checking Session Loader */}
@@ -251,12 +279,22 @@ export default function AdminDashboardPage() {
           onSubmit={handleAuthSubmit}
           isVerifying={isVerifying}
           authError={authError}
+          notice={authNotice}
         />
       )}
 
       {/* Dashboard When Authenticated */}
       {isAuthenticated === true && (
         <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          {dataIssues.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-xs font-mono text-amber-200 leading-relaxed"
+            >
+              <strong className="text-amber-100">Some data could not be loaded.</strong> What you see may be
+              out of date or incomplete. ({dataIssues.join(" · ")})
+            </div>
+          )}
           <AnimatePresence mode="wait">
             {activeTab === "overview" && (
               <OverviewTab
@@ -272,7 +310,12 @@ export default function AdminDashboardPage() {
               <ShotAnalyticsTab key="shots" shotDist={shotDist} flaws={flaws} />
             )}
             {activeTab === "athletes" && (
-              <AthleteRosterTab key="athletes" athletes={athletes} />
+              <AthleteRosterTab
+                key="athletes"
+                athletes={athletes}
+                total={athletesMeta?.total}
+                truncated={athletesMeta?.truncated}
+              />
             )}
             {activeTab === "sessions" && (
               <RecentSessionsTab key="sessions" sessions={sessions} />
@@ -283,6 +326,8 @@ export default function AdminDashboardPage() {
                 health={health}
                 isOnline={isOnline}
                 dbConnected={dbConnected}
+                authMethod={authMethod}
+                adminEmail={adminEmail}
               />
             )}
             {activeTab === "monitoring" && <MonitoringTab key="monitoring" providers={monitoring} error={monitoringError} />}

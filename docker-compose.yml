@@ -12,7 +12,8 @@ services:
       - DATABASE_URL=${DATABASE_URL}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - SESSION_SECRET=${SESSION_SECRET}
-      - ADMIN_API_TOKEN=${ADMIN_API_TOKEN}
+      - ADMIN_EMAILS=${ADMIN_EMAILS:-}
+      - ADMIN_API_TOKEN=${ADMIN_API_TOKEN:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
       - PORT=8888
     restart: unless-stopped

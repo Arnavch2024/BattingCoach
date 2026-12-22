@@ -7,9 +7,12 @@ import { Athlete } from "@/types/admin";
 
 interface AthleteRosterTabProps {
   athletes: Athlete[];
+  /** Total athletes on the server; the list is capped, so this can exceed athletes.length. */
+  total?: number | null;
+  truncated?: boolean;
 }
 
-export function AthleteRosterTab({ athletes }: AthleteRosterTabProps) {
+export function AthleteRosterTab({ athletes, total, truncated }: AthleteRosterTabProps) {
   const [athleteSearch, setAthleteSearch] = useState("");
 
   const filteredAthletes = athletes.filter(
@@ -35,7 +38,9 @@ export function AthleteRosterTab({ athletes }: AthleteRosterTabProps) {
               Athlete Roster
             </h3>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              All registered athletes with aggregated practice stats
+              {truncated && total
+                ? `Most active ${athletes.length} of ${total} athletes - search covers these only`
+                : "All registered athletes with aggregated practice stats"}
             </p>
           </div>
           <div className="relative w-full sm:w-auto">
