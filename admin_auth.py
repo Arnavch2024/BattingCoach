@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import collections
 import hmac
-import secrets
 import time
 from dataclasses import dataclass
 from typing import Deque, Dict, FrozenSet, Optional
@@ -106,14 +105,10 @@ class FailureTracker:
         return len(self._failures)
 
 
-# Both sides are MACed with a random per-process key before comparing. compare_digest then
-# sees equal-length byte strings for any input (including non-ASCII), so the comparison time
-# does not depend on the access key's length. Nothing is stored; this is not password hashing.
-_COMPARE_KEY = secrets.token_bytes(32)
-
-
-def _digest(value: str) -> bytes:
-    return hmac.new(_COMPARE_KEY, value.encode("utf-8", "surrogatepass"), "sha256").digest()
+def _same_secret(a: str, b: str) -> bool:
+    """Constant-time equality for any input, including non-ASCII (compare_digest on str
+    rejects those). Only the length can leak, and the key's length is not a secret."""
+    return hmac.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode("utf-8", "surrogatepass"))
 
 
 def authenticate_admin(
@@ -159,7 +154,7 @@ def authenticate_admin(
         raise AdminAuthError(401, "Invalid or expired credentials.")
     if tracker.is_locked(client_key, current):
         raise AdminAuthError(429, "Too many failed attempts. Try again later.")
-    if hmac.compare_digest(_digest(credential), _digest(static_token)):
+    if _same_secret(credential, static_token):
         tracker.clear(client_key)
         return AdminIdentity("token", "access-key")
     tracker.record(client_key, current)
