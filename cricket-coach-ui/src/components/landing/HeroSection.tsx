@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { Play, ArrowRight, Calendar, Target, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight, Calendar, Target, ChevronLeft, ChevronRight } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +16,7 @@ interface HeroSectionProps {
   onPrevSlide: () => void;
   onNextSlide: () => void;
   onOpenCalendar: () => void;
-  onOpenSignIn: () => void;
+  onOpenSignIn?: () => void;
 }
 
 export function HeroSection({
@@ -26,7 +26,6 @@ export function HeroSection({
   onPrevSlide,
   onNextSlide,
   onOpenCalendar,
-  onOpenSignIn,
 }: HeroSectionProps) {
   const [isMobile, setIsMobile] = React.useState(false);
 
@@ -88,22 +87,20 @@ export function HeroSection({
         {/* Left Column: Value Proposition */}
         <div className="lg:col-span-7 flex flex-col items-start text-left gap-4 sm:gap-5">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-400 text-[11px] sm:text-xs font-semibold backdrop-blur-md shadow-sm">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-            <span>3D Euclidean Pose & VideoMAE Vision Transformer</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            <span>AI batting coach · just a webcam</span>
           </div>
 
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-slate-900 dark:text-white leading-[1.15] sm:leading-[1.1]">
-            Textbook Batting Form. <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-600 via-teal-500 to-cyan-500 dark:from-emerald-400 dark:via-teal-300 dark:to-cyan-300">
-              Zero Body Sensors.
-            </span>
+            Fix your stance. <br />
+            <span className="text-emerald-600 dark:text-emerald-400">Play the shot.</span>
           </h1>
 
           <p className="text-xs sm:text-base text-slate-600 dark:text-zinc-200 max-w-xl leading-relaxed">
-            Transform any standard laptop or webcam into an Olympic-grade batting laboratory. Measures{" "}
-            <strong className="text-slate-900 dark:text-white">3D front elbow elevation</strong>,{" "}
-            <strong className="text-slate-900 dark:text-white">lead knee flexion</strong>, and
-            classifies 10 cricket stroke mechanics with instant spoken feedback.
+            Point a webcam at your net session. BatCoach tracks your{" "}
+            <strong className="text-slate-900 dark:text-white">front elbow</strong> and{" "}
+            <strong className="text-slate-900 dark:text-white">lead knee</strong>, names the shot you
+            played, and tells you what to fix, out loud, while you bat.
           </p>
 
           {/* CTA Buttons */}
@@ -114,8 +111,7 @@ export function HeroSection({
                   size="lg"
                   className="w-full sm:w-auto gap-2 text-xs sm:text-sm font-bold h-11 sm:h-12 px-6 sm:px-7 bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/25 rounded-xl cursor-pointer"
                 >
-                  <Play className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-current" />
-                  Start Live Session
+                  Start batting
                   <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4 ml-0.5" />
                 </Button>
               </motion.div>
@@ -128,36 +124,26 @@ export function HeroSection({
                 onClick={onOpenCalendar}
                 className="w-full sm:w-auto text-xs sm:text-sm font-semibold h-11 sm:h-12 px-5 sm:px-6 bg-white hover:bg-slate-100 text-slate-800 border-slate-200 dark:bg-emerald-950/40 dark:border-emerald-500/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 backdrop-blur-md gap-2 shadow-sm rounded-xl cursor-pointer"
               >
-                <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-600 dark:text-emerald-400" />
-                Training Schedule
+                <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-500 dark:text-zinc-400" />
+                Plan a week
               </Button>
             </motion.div>
 
-            <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} className="w-full sm:w-auto">
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={onOpenSignIn}
-                className="w-full sm:w-auto text-xs sm:text-sm font-semibold h-11 sm:h-12 px-5 sm:px-6 bg-white hover:bg-slate-100 text-slate-700 border-slate-200 dark:bg-zinc-900/80 dark:border-zinc-700 dark:text-zinc-200 backdrop-blur-md rounded-xl shadow-sm cursor-pointer"
-              >
-                Athlete Portal
-              </Button>
-            </motion.div>
           </div>
 
           {/* Quick Metrics */}
           <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-3 sm:pt-4 w-full max-w-lg border-t border-slate-200 dark:border-zinc-800/80 mt-1 sm:mt-2">
             <div>
-              <div className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mono">24 FPS</div>
-              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400">Stream Rate</div>
+              <div className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mono">Live</div>
+              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400">Feedback as you swing</div>
             </div>
             <div>
-              <div className="text-lg sm:text-xl font-bold text-emerald-600 dark:text-emerald-400 mono">&lt; 15ms</div>
-              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400">CUDA Latency</div>
+              <div className="text-lg sm:text-xl font-bold text-emerald-600 dark:text-emerald-400 mono">0</div>
+              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400">Sensors to wear</div>
             </div>
             <div>
-              <div className="text-lg sm:text-xl font-bold text-teal-600 dark:text-cyan-400 mono">10 Strokes</div>
-              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400">Classified Live</div>
+              <div className="text-lg sm:text-xl font-bold text-teal-600 dark:text-cyan-400 mono">10 shots</div>
+              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400">Recognised</div>
             </div>
           </div>
         </div>
@@ -169,14 +155,14 @@ export function HeroSection({
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
                 <span className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                  Live Biometrics Radar
+                  Live form check
                 </span>
               </div>
               <Badge
                 variant="outline"
                 className="text-[9px] sm:text-[10px] font-mono py-0 px-2 bg-slate-100 dark:bg-cyan-950 text-slate-700 dark:text-cyan-300 border-slate-200 dark:border-cyan-500/30"
               >
-                Active Stance Check
+                Example
               </Badge>
             </div>
 
@@ -226,7 +212,7 @@ export function HeroSection({
               <div className="absolute bottom-2 inset-x-2 bg-white/95 dark:bg-zinc-950/90 border border-slate-200 dark:border-zinc-800 rounded-lg py-1 px-2 sm:px-3 flex items-center justify-between text-[10px] sm:text-[11px] shadow-sm">
                 <span className="text-slate-500 dark:text-zinc-400">Form Rating:</span>
                 <span className="font-bold text-emerald-600 dark:text-emerald-400 mono truncate">
-                  A+ (Elite Follow-Through)
+                  Strong follow-through
                 </span>
               </div>
             </div>
@@ -252,7 +238,7 @@ export function HeroSection({
           <div className="flex items-center justify-between bg-white/95 dark:bg-zinc-950/90 border border-slate-200 dark:border-zinc-800 rounded-xl p-2.5 sm:p-3 px-3 sm:px-4 shadow-sm backdrop-blur-md transition-colors">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[10px] sm:text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider shrink-0">
-                Slide:
+                Now showing
               </span>
               <span className="text-[11px] sm:text-xs font-semibold text-slate-900 dark:text-white truncate max-w-[130px] sm:max-w-none">
                 {slides[currentSlide].title}
