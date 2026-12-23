@@ -16,6 +16,8 @@ services:
       - ADMIN_API_TOKEN=${ADMIN_API_TOKEN:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
       - PORT=8888
+      - POSTHOG_PROJECT_TOKEN
+      - POSTHOG_HOST
     restart: unless-stopped
 
   frontend:

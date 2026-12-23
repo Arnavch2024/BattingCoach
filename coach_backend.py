@@ -1,7 +1,9 @@
 import asyncio
+import atexit
 import base64
 import collections
 import json
+import logging
 import random
 import threading
 import time
@@ -10,6 +12,7 @@ import urllib.error
 import urllib.request
 import uuid
 import ipaddress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse, urlencode
@@ -69,6 +72,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Response, 
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from posthog import Posthog, identify_context, set_context_session
+from posthog.integrations.asgi import PosthogASGIMiddleware
 # Bypass huggingface-hub strict upper-bound check in transformers
 import sys
 import types
@@ -634,6 +639,40 @@ if ALLOW_INSECURE_EMAIL_AUTH:
 
 _VALID_STANCES = ("Right-Hand Batter", "Left-Hand Batter")
 
+# PostHog distinct id = athletes.id. Session tokens only carry the email, so map it once.
+_athlete_ids: Dict[str, str] = {}
+
+def _lookup_athlete_id(email: str) -> Optional[str]:
+    conn = None
+    try:
+        conn = get_db_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM athletes WHERE email = %s;", (email,))
+        row = cur.fetchone()
+        cur.close()
+        return str(row[0]) if row else None
+    except Exception as e:
+        print(f"[PostHog] Athlete id lookup failed: {type(e).__name__}")
+        return None
+    finally:
+        release_db_conn(conn)
+
+async def _identify_athlete(email: str) -> None:
+    """Attributes everything captured during this request, errors included, to the athlete."""
+    if posthog_client is None or not DATABASE_URL:
+        return
+    email = _normalize_email(email)
+    athlete_id = _athlete_ids.get(email) or await asyncio.to_thread(_lookup_athlete_id, email)
+    if athlete_id:
+        _athlete_ids[email] = athlete_id
+        identify_context(athlete_id)
+
+def _set_athlete_person(athlete_id: str, properties: Dict) -> None:
+    """For routes that create the athlete row, where the identity is only known mid-request."""
+    if posthog_client is not None:
+        identify_context(athlete_id)
+        posthog_client.set(distinct_id=athlete_id, properties=properties)
+
 async def get_authenticated_email(
     authorization: Optional[str] = Header(default=None),
     x_athlete_email: Optional[str] = Header(default=None, alias="X-Athlete-Email"),
@@ -642,9 +681,11 @@ async def get_authenticated_email(
     if authorization and authorization.startswith("Bearer "):
         email = verify_session_token(authorization[7:], SESSION_SECRET)
         if email:
+            await _identify_athlete(email)
             return email
         raise HTTPException(status_code=401, detail="Invalid or expired session. Please sign in again.")
     if ALLOW_INSECURE_EMAIL_AUTH and x_athlete_email:
+        await _identify_athlete(x_athlete_email)
         return x_athlete_email
     raise HTTPException(status_code=401, detail="Authentication required.")
 
@@ -664,7 +705,78 @@ if env_origins:
 else:
     ALLOWED_ORIGINS = DEFAULT_ALLOWED_ORIGINS
 
-app = FastAPI(title="BatCoach AI Pro Backend", version="2.0.0")
+# PostHog product analytics & error tracking. posthog_client is None when unconfigured.
+POSTHOG_PROJECT_TOKEN = os.getenv("POSTHOG_PROJECT_TOKEN", "").strip()
+posthog_client: Optional[Posthog] = None
+if POSTHOG_PROJECT_TOKEN:
+    posthog_client = Posthog(
+        POSTHOG_PROJECT_TOKEN,
+        host=os.getenv("POSTHOG_HOST") or None,
+        enable_exception_autocapture=True,
+    )
+    atexit.register(posthog_client.shutdown)
+elif os.getenv("DD_ENV", "development") != "production":
+    print(
+        "[PostHog] Warning: POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, "
+        "this causes events to be silently missed. This error stops appearing once POSTHOG_PROJECT_TOKEN is configured"
+    )
+
+# PostHog Logs: only records sent through posthog_logger are exported. It does not
+# propagate, so the app's existing output and root handlers are unaffected.
+posthog_logger = logging.getLogger("batcoach.posthog")
+posthog_logger.setLevel(logging.INFO)
+posthog_logger.propagate = False
+posthog_logger.addHandler(logging.NullHandler())
+
+def _setup_posthog_logs() -> None:
+    host = os.getenv("POSTHOG_HOST", "").strip().rstrip("/")
+    if not POSTHOG_PROJECT_TOKEN or not host:
+        if os.getenv("DD_ENV", "development") != "production":
+            missing = "POSTHOG_HOST" if POSTHOG_PROJECT_TOKEN else "POSTHOG_PROJECT_TOKEN"
+            print(
+                f"[PostHog Logs] Warning: {missing} variable required by PostHog is missing or un-configured, "
+                f"this causes events to be silently missed. This error stops appearing once {missing} is configured"
+            )
+        return
+    try:
+        from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+        from opentelemetry.instrumentation.logging.handler import LoggingHandler
+        from opentelemetry.sdk.logs import LoggerProvider
+        from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+        from opentelemetry.sdk.resources import Resource
+
+        # The provider flushes itself at interpreter exit.
+        provider = LoggerProvider(resource=Resource.create({"service.name": "batcoach-backend"}))
+        provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter(
+            endpoint=f"{host}/i/v1/logs",
+            headers={"Authorization": f"Bearer {POSTHOG_PROJECT_TOKEN}"},
+            timeout=3,
+        )))
+        posthog_logger.addHandler(LoggingHandler(logger_provider=provider))
+    except Exception as e:
+        print(f"[PostHog Logs] Log export disabled: {type(e).__name__}")
+
+_setup_posthog_logs()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    posthog_logger.info("Backend started", extra={
+        "device": str(device),
+        "bat_detector_loaded": bat_model is not None,
+        "database_configured": bool(DATABASE_URL),
+    })
+    yield
+    if posthog_client is not None:
+        try:
+            await asyncio.to_thread(posthog_client.flush, timeout_seconds=2)
+        except Exception as e:
+            print(f"[PostHog] Flush on shutdown failed: {type(e).__name__}")
+
+app = FastAPI(title="BatCoach AI Pro Backend", version="2.0.0", lifespan=lifespan)
+
+# Request context + unhandled exception capture for every HTTP/WebSocket request
+if posthog_client is not None:
+    app.add_middleware(PosthogASGIMiddleware, client=posthog_client)
 
 class GoogleAuthRequest(BaseModel):
     credential: str
@@ -698,26 +810,42 @@ async def auth_google(req: GoogleAuthRequest):
             cur.execute("""
                 INSERT INTO athletes (email, name, stance)
                 VALUES (%s, %s, %s)
-                ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, stance = EXCLUDED.stance;
+                ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, stance = EXCLUDED.stance
+                RETURNING id, (xmax = 0);
             """, (email, name, stance))
+            row = cur.fetchone()
             conn.commit()
             cur.close()
+            return str(row[0]), bool(row[1])  # xmax = 0 only for a newly inserted row
         except Exception:
             conn.rollback()
             raise
         finally:
             release_db_conn(conn)
 
+    athlete_id = None
+    is_new_athlete = False
     if DATABASE_URL:
         try:
-            await asyncio.to_thread(_db_op)
+            athlete_id, is_new_athlete = await asyncio.to_thread(_db_op)
         except Exception as e:
             print(f"[Auth] Athlete upsert failed (login continues): {e}")
+            # warning, not error: Sentry's logging integration turns error records into events
+            posthog_logger.warning("Athlete upsert failed at sign-in", extra={"error_type": type(e).__name__})
+
+    if athlete_id:
+        _set_athlete_person(athlete_id, {"email": email, "name": name, "stance": stance})
+        if posthog_client:
+            posthog_client.capture("athlete_signed_in", properties={
+                "method": "google",
+                "stance": stance,
+                "is_new_athlete": is_new_athlete,
+            })
 
     return {
         "success": True,
         "token": create_session_token(email, SESSION_SECRET),
-        "athlete": {"email": email, "name": name, "avatar": info.get("picture"), "stance": stance},
+        "athlete": {"id": athlete_id, "email": email, "name": name, "avatar": info.get("picture"), "stance": stance},
     }
 
 # 1. Strict CORS Whitelisting (RFC Compliant with allow_credentials=True)
@@ -843,6 +971,12 @@ async def sync_athlete(req: AthleteSyncRequest, x_athlete_email: str = Depends(g
 
     try:
         result = await asyncio.to_thread(_db_op)
+        _set_athlete_person(str(result["id"]), {
+            "email": result["email"],
+            "name": result["name"],
+            "stance": result["stance"],
+            "experience_level": result["experience_level"],
+        })
         return {"success": True, "athlete": result}
     except Exception as e:
         print(f"[API Error] /api/athlete failed: {e}")
@@ -1143,7 +1277,10 @@ async def require_admin(
 ) -> AdminIdentity:
     """FastAPI dependency that enforces admin authentication on protected endpoints."""
     response.headers["Cache-Control"] = "no-store"   # athlete emails / PII: never cache
-    return _admin_authenticate(request, authorization)
+    identity = _admin_authenticate(request, authorization)
+    if identity.method == "google":
+        await _identify_athlete(identity.who)
+    return identity
 
 
 @app.post("/api/admin/verify")
@@ -1528,9 +1665,14 @@ async def websocket_endpoint(websocket: WebSocket):
     refusal = ws_limiter.acquire(client_ip)
     if refusal:
         print(f"[WebSocket] Refused {client_ip}: {refusal} ({ws_limiter.active} active)")
+        posthog_logger.warning("Practice connection refused", extra={
+            "reason": refusal,
+            "active_connections": ws_limiter.active,
+        })
         await _ws_close(websocket, ws_guard.CLOSE_TRY_LATER, refusal)
         return
     print(f"[WebSocket] Client connected ({ws_limiter.active} active)")
+    posthog_logger.info("Practice connection opened", extra={"active_connections": ws_limiter.active})
 
     # The machine's own webcam is only for local development; a remote client must never
     # be able to make the server open (or spam logs trying to open) a camera.
@@ -1613,6 +1755,14 @@ async def websocket_endpoint(websocket: WebSocket):
                     data = json.loads(msg)
                     if not isinstance(data, dict):
                         raise ValueError("message must be a JSON object")
+                    # Browsers cannot set WebSocket headers, so the PostHog ids arrive in a
+                    # message. Client-controlled: analytics context only, never authentication.
+                    ph_distinct_id = data.get("posthog_distinct_id")
+                    if isinstance(ph_distinct_id, str) and 0 < len(ph_distinct_id) <= 200:
+                        identify_context(ph_distinct_id)
+                    ph_session_id = data.get("posthog_session_id")
+                    if isinstance(ph_session_id, str) and 0 < len(ph_session_id) <= 200:
+                        set_context_session(ph_session_id)
                     if "target" in data:
                         requested_target = str(data["target"]).strip().lower()
                         if requested_target in CLASS_NAMES:
@@ -1805,6 +1955,11 @@ async def websocket_endpoint(websocket: WebSocket):
         print(f"[WebSocket Loop Exception]: {e}")
     finally:
         ws_limiter.release(client_ip)
+        posthog_logger.info("Practice connection closed", extra={
+            "duration_seconds": round(time.monotonic() - started_at, 1),
+            "frames_processed": frame_idx,
+            "practice_mode": practice_mode,
+        })
         if reader_task is not None:
             reader_task.cancel()
         if pose_session is not None:

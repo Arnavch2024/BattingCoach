@@ -75,3 +75,48 @@ export function trackSessionSaved(data: {
     posthog.capture("practice_session_completed", data);
   }
 }
+
+export function trackSessionStarted(data: { shot: string; practiceMode: "with_bat" | "no_bat" }) {
+  if (typeof window !== "undefined" && posthog.__loaded) {
+    posthog.capture("practice_session_started", {
+      shot: data.shot,
+      practice_mode: data.practiceMode,
+    });
+  }
+}
+
+export function trackCameraAccessFailed(errorName: string) {
+  if (typeof window !== "undefined" && posthog.__loaded) {
+    posthog.capture("camera_access_failed", { error_name: errorName });
+  }
+}
+
+export function trackSignedOut() {
+  if (typeof window !== "undefined" && posthog.__loaded) {
+    posthog.capture("athlete_signed_out");
+  }
+}
+
+// Only categorical and numeric fields: titles, notes and locations are user-entered text.
+export function trackTrainingSchedule(
+  event:
+    | "training_session_scheduled"
+    | "training_session_completed"
+    | "training_session_deleted"
+    | "google_calendar_event_opened",
+  session: {
+    shotId?: string;
+    sessionType: string;
+    durationMinutes: number;
+    targetReps: number;
+  }
+) {
+  if (typeof window !== "undefined" && posthog.__loaded) {
+    posthog.capture(event, {
+      shot: session.shotId,
+      session_type: session.sessionType,
+      duration_minutes: session.durationMinutes,
+      target_reps: session.targetReps,
+    });
+  }
+}

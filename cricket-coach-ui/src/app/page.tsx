@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import posthog from "posthog-js";
 import { CricketScrollAnimation } from "@/components/CricketScrollAnimation";
 import { TrainingCalendarModal } from "@/components/TrainingCalendarModal";
 import { LandingHeader } from "@/components/landing/LandingHeader";
@@ -11,6 +12,7 @@ import { AthleteAuthModal } from "@/components/landing/AthleteAuthModal";
 import { LandingFooter } from "@/components/landing/LandingFooter";
 import { API_BASE_URL, SESSION_STORAGE_KEY, authHeaders } from "@/lib/api-config";
 import { HERO_SLIDES, SHOT_MODULES, UserProfile } from "@/types/landing";
+import { trackSignedOut } from "@/lib/analytics";
 
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
@@ -69,6 +71,15 @@ export default function HomePage() {
       });
       if (!res.ok) {
         console.warn(`Supabase sync HTTP ${res.status}, profile retained locally.`);
+        return;
+      }
+      const json = await res.json();
+      if (json?.athlete?.id && posthog.__loaded) {
+        posthog.identify(String(json.athlete.id), {
+          email: user.email,
+          name: user.name,
+          stance: user.stance,
+        });
       }
     } catch {
       console.warn("Supabase sync notice: Backend offline or unreachable, profile retained locally.");
@@ -97,6 +108,14 @@ export default function HomePage() {
         provider: "google",
         stance: json.athlete.stance,
       };
+      // id is null when the backend has no database; the visitor then stays anonymous.
+      if (json.athlete.id && posthog.__loaded) {
+        posthog.identify(json.athlete.id, {
+          email: googleUser.email,
+          name: googleUser.name,
+          stance: googleUser.stance,
+        });
+      }
       localStorage.setItem(SESSION_STORAGE_KEY, json.token);
       localStorage.setItem("batcoach_user", JSON.stringify(googleUser));
       setUserProfile(googleUser);
@@ -164,6 +183,8 @@ export default function HomePage() {
   };
 
   const handleSignOut = () => {
+    trackSignedOut();
+    if (posthog.__loaded) posthog.reset();
     setUserProfile(null);
     localStorage.removeItem("batcoach_user");
     localStorage.removeItem(SESSION_STORAGE_KEY);
