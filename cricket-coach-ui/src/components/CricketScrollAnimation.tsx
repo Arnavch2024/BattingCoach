@@ -796,8 +796,8 @@ export function CricketScrollAnimation() {
         <div className="absolute" style={{ left: leftX - 58, top: heroBatY - 96, transform: "rotate(-14deg)", transformOrigin: "50% 8%" }}>
           <CricketBatSVG />
         </div>
-        <div className="absolute" style={{ left: leftX, top: heroBatY }}>
-          <CricketBallSVG />
+        <div className="absolute" style={{ left: leftX + 14, top: heroBatY + 28 }}>
+          <CricketBallSVG size={20} />
         </div>
       </div>
     );
