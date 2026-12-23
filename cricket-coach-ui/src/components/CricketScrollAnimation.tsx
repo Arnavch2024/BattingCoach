@@ -1022,25 +1022,26 @@ export function CricketScrollAnimation() {
         onClick={handleManualBallClick}
         title="Tap the ball"
       >
-        <div className="relative">
+        <div className="relative h-12 w-12">
           {/* Clean realistic ground contact shadow resting level on section divider line (scales with micro-bounce) */}
           <motion.div
             style={{
               scaleX: shadowScaleX,
               opacity: shadowOpacity,
             }}
-            className="absolute -bottom-1 left-2 right-2 h-2.5 rounded-full bg-black/15 dark:bg-black/40 blur-[3px] pointer-events-none -z-10"
+            className="absolute -bottom-0.5 left-[15px] right-[15px] h-1.5 rounded-full bg-black/15 dark:bg-black/40 blur-[2px] pointer-events-none -z-10"
           />
 
           {/* Cricket Ball: Only the ball graphic rotates with seam spin and subtle physical tilt */}
           <motion.div
             style={{
               rotate: ballRotate,
+              left: "calc(50% - 10px)",
             }}
-            className="relative"
+            className="absolute bottom-0 h-5 w-5"
           >
-            <motion.div style={{ rotate: ballTilt }} className="h-12 w-12 flex items-end justify-center">
-              <CricketBallSVG className="!w-8 !h-8" />
+            <motion.div style={{ rotate: ballTilt }} className="h-full w-full">
+              <CricketBallSVG className="!w-5 !h-5" />
             </motion.div>
           </motion.div>
 
