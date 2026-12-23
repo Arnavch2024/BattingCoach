@@ -24,6 +24,7 @@ import {
   insertEventToGoogleCalendar
 } from "@/lib/googleCalendar";
 import { API_BASE_URL, authHeaders } from "@/lib/api-config";
+import { trackTrainingSchedule } from "@/lib/analytics";
 
 interface TrainingCalendarModalProps {
   isOpen: boolean;
@@ -179,6 +180,7 @@ export function TrainingCalendarModal({
     setEvents(updated);
     saveTrainingSchedule(updated, userEmail);
     setIsCreating(false);
+    trackTrainingSchedule("training_session_scheduled", newEvent);
 
     // Sync to backend if running
     try {
@@ -196,6 +198,7 @@ export function TrainingCalendarModal({
       // 1-Click direct Google Calendar Web Intent
       const gcalUrl = buildGoogleCalendarUrl(newEvent);
       window.open(gcalUrl, "_blank", "noopener,noreferrer");
+      trackTrainingSchedule("google_calendar_event_opened", newEvent);
       setSyncNotice(`📅 Added "${newEvent.title}" to your schedule and opened Google Calendar!`);
     } else {
       setSyncNotice(`✅ Practice session "${newEvent.title}" scheduled successfully!`);
@@ -219,6 +222,7 @@ export function TrainingCalendarModal({
     const activeEmail = userEmail || "athlete@cricketcoach.ai";
     const target = updated.find(e => e.id === id);
     if (target) {
+      if (target.completed) trackTrainingSchedule("training_session_completed", target);
       try {
         fetch(`${API_BASE_URL}/api/schedule/sync`, {
           method: "POST",
@@ -234,6 +238,8 @@ export function TrainingCalendarModal({
 
   // Delete session
   const handleDeleteEvent = (id: string) => {
+    const removed = events.find(e => e.id === id);
+    if (removed) trackTrainingSchedule("training_session_deleted", removed);
     const updated = events.filter(e => e.id !== id);
     setEvents(updated);
     saveTrainingSchedule(updated, userEmail);
@@ -254,6 +260,7 @@ export function TrainingCalendarModal({
   const handleSyncToGoogle = (event: TrainingEvent) => {
     const url = buildGoogleCalendarUrl(event);
     window.open(url, "_blank", "noopener,noreferrer");
+    trackTrainingSchedule("google_calendar_event_opened", event);
     
     const updated = events.map(e => e.id === event.id ? { ...e, syncedToGoogle: true } : e);
     setEvents(updated);

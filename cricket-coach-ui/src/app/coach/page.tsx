@@ -3,11 +3,21 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { CheckCircle2, Video, BarChart2, BookOpen } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import posthog from "posthog-js";
 
 import { TrainingCalendarModal } from "@/components/TrainingCalendarModal";
 import { API_BASE_URL, WS_BASE_URL, authHeaders } from "@/lib/api-config";
 import { PracticeMode, SessionLogItem, SHOT_CATALOG } from "@/types/coach";
 import { cn } from "@/lib/utils";
+import {
+  trackCameraAccessFailed,
+  trackDrillLockIntervention,
+  trackMasterclassWatched,
+  trackPracticeModeSwitch,
+  trackSessionSaved,
+  trackSessionStarted,
+  trackStrokeExecution,
+} from "@/lib/analytics";
 
 import { CoachHeader } from "./components/CoachHeader";
 import { ShotCatalogSidebar } from "./components/ShotCatalogSidebar";
@@ -55,6 +65,8 @@ export default function BatCoachDashboard() {
   const [lockedErrorTitle, setLockedErrorTitle] = useState<string | null>(null);
   const [lockedCorrectionCue, setLockedCorrectionCue] = useState<string | null>(null);
   const lastErrorCodeRef = useRef<string>("");
+  const currentStreakRef = useRef<number>(0);
+  const longestStreakRef = useRef<number>(0);
 
   const [userProfile, setUserProfile] = useState<{ name: string; email: string; stance: string }>({
     name: "Arnav P.",
@@ -155,6 +167,16 @@ export default function BatCoachDashboard() {
     setTutorialCorrectionCue(correctionCue);
     setTutorialPlaybackSpeed(mistakeTitle ? 0.25 : 0.5);
     setIsTutorialOpen(true);
+    trackMasterclassWatched({
+      shotId,
+      speed: mistakeTitle ? "0.25x" : "0.5x",
+      source: mistakeTitle ? "error_banner_fix" : isFirstTime ? "pre_drill_gate" : "manual_click",
+    });
+  };
+
+  const startPractice = () => {
+    trackSessionStarted({ shot: targetShotRef.current, practiceMode: practiceModeRef.current });
+    setIsLive(true);
   };
 
   const handleStartFromTutorial = () => {
@@ -172,7 +194,7 @@ export default function BatCoachDashboard() {
       lastErrorCodeRef.current = "";
     }
     if (!isLive) {
-      setIsLive(true);
+      startPractice();
     }
     setMobileCoachTab("camera");
   };
@@ -318,6 +340,7 @@ export default function BatCoachDashboard() {
         })
         .catch((err) => {
           console.warn("[Browser Camera Error] Could not access a local camera:", err);
+          trackCameraAccessFailed(err?.name || "UnknownError");
           setHasLocalCamera(false);
           if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
             setCameraError("Camera permission was denied. Allow camera access for this site in your browser settings, then stop and restart practice.");
@@ -350,6 +373,11 @@ export default function BatCoachDashboard() {
           target: targetShotRef.current,
           practice_mode: practiceModeRef.current,
           stance: stanceRef.current,
+          // WebSockets cannot carry PostHog's tracing headers.
+          ...(posthog.__loaded && {
+            posthog_distinct_id: posthog.get_distinct_id(),
+            posthog_session_id: posthog.get_session_id(),
+          }),
         }));
       };
 
@@ -363,6 +391,17 @@ export default function BatCoachDashboard() {
             setPersistentFeedback(data.feedback);
             setTotalSwings((s) => s + 1);
 
+            trackStrokeExecution({
+              shot: targetShotRef.current,
+              status: data.feedback.status,
+              confidence: data.probs?.[targetShotRef.current] || 0,
+              elbowAngle: data.biometrics?.elbow_angle,
+              kneeAngle: data.biometrics?.knee_angle,
+              spineAngle: data.biometrics?.spine_angle,
+              practiceMode: practiceModeRef.current,
+              errorCode: data.feedback.error_code,
+            });
+
             if (data.feedback.status === "success") {
               if (isDrillLockedRef.current) {
                 isDrillLockedRef.current = false;
@@ -375,8 +414,11 @@ export default function BatCoachDashboard() {
               }
               setStreakCount((c) => c + 1);
               setRepCount((r) => r + 1);
+              currentStreakRef.current += 1;
+              longestStreakRef.current = Math.max(longestStreakRef.current, currentStreakRef.current);
             } else {
               setStreakCount(0);
+              currentStreakRef.current = 0;
               const currentErrCode = data.feedback.error_code || data.feedback.message || "FORM_ERROR";
               let nextRepeat = 1;
               if (currentErrCode === lastErrorCodeRef.current && currentErrCode !== "NONE") {
@@ -387,6 +429,14 @@ export default function BatCoachDashboard() {
               setRepeatErrorCount(nextRepeat);
 
               if (nextRepeat >= 2) {
+                if (!isDrillLockedRef.current) {
+                  trackDrillLockIntervention({
+                    shot: targetShotRef.current,
+                    flawCode: currentErrCode,
+                    repeatCount: nextRepeat,
+                    message: data.feedback.message,
+                  });
+                }
                 isDrillLockedRef.current = true;
                 setIsDrillLocked(true);
                 setLockedErrorTitle(`Repeated Mistake (${nextRepeat}x): ${data.feedback.message}`);
@@ -488,6 +538,7 @@ export default function BatCoachDashboard() {
   };
 
   const handleModeChange = (mode: PracticeMode) => {
+    if (mode !== practiceModeRef.current) trackPracticeModeSwitch(mode);
     setPracticeMode(mode);
     practiceModeRef.current = mode;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -550,13 +601,21 @@ export default function BatCoachDashboard() {
 
   const handleToggleLive = () => {
     if (isLive) {
+      // Totals cover the page visit, like the on-screen counters.
+      trackSessionSaved({
+        totalReps: totalSwings,
+        cleanReps: repCount,
+        accuracy: totalSwings > 0 ? Math.round((repCount / totalSwings) * 100) : 0,
+        longestStreak: longestStreakRef.current,
+        durationSeconds: sessionSeconds,
+      });
       saveSessionToDatabase();
       setIsLive(false);
     } else {
       if (!seenTutorials[targetShot]) {
         openTutorialModal(targetShot, true);
       } else {
-        setIsLive(true);
+        startPractice();
       }
     }
   };
@@ -688,7 +747,7 @@ export default function BatCoachDashboard() {
               batData={batData}
               showAngles={showAngles}
               onToggleShowAngles={setShowAngles}
-              onStartPractice={() => setIsLive(true)}
+              onStartPractice={startPractice}
               currentMetadata={currentMetadata}
               formRating={formRating}
               isBodyDetected={isBodyDetected}
@@ -745,7 +804,7 @@ export default function BatCoachDashboard() {
               batData={batData}
               showAngles={showAngles}
               onToggleShowAngles={setShowAngles}
-              onStartPractice={() => setIsLive(true)}
+              onStartPractice={startPractice}
               currentMetadata={currentMetadata}
               formRating={formRating}
               isBodyDetected={isBodyDetected}

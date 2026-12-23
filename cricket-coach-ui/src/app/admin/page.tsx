@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { AnimatePresence } from "framer-motion";
+import posthog from "posthog-js";
 import { RefreshCw } from "lucide-react";
 import {
   OverviewData, ShotDistribution, FlawHotspot, Athlete, RecentSession,
@@ -118,6 +119,7 @@ export default function AdminDashboardPage() {
     sessionStorage.removeItem(ADMIN_KEY_STORAGE);
     if (authMethod === "google") {
       // The admin session IS the app session: signing out here signs out of the app too.
+      if (posthog.__loaded) posthog.reset();
       localStorage.removeItem(SESSION_STORAGE_KEY);
       localStorage.removeItem("batcoach_user");
     }
