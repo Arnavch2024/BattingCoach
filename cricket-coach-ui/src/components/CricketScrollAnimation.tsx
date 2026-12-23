@@ -128,53 +128,81 @@ function CricketBatSVG({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 54 180" className={cn("w-12 h-40 select-none drop-shadow-md", className)} fill="none">
       <defs>
-        {/* Willow face: lit from the left, darker toward the right edge */}
+        {/* Willow face: warm centre, darker toward the edges */}
         <linearGradient id="willowFace" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#f6e3bd" />
-          <stop offset="45%" stopColor="#ecd09a" />
-          <stop offset="100%" stopColor="#c99a56" />
-        </linearGradient>
-        <linearGradient id="willowEdge" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#b9854a" />
-          <stop offset="100%" stopColor="#8a5a2b" />
+          <stop offset="0%" stopColor="#d9b27a" />
+          <stop offset="22%" stopColor="#efd3a2" />
+          <stop offset="55%" stopColor="#e6c58c" />
+          <stop offset="100%" stopColor="#b98a4e" />
         </linearGradient>
         <linearGradient id="gripBody" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#3f4650" />
-          <stop offset="50%" stopColor="#1f242b" />
-          <stop offset="100%" stopColor="#14171c" />
+          <stop offset="0%" stopColor="#4a515c" />
+          <stop offset="40%" stopColor="#262b33" />
+          <stop offset="100%" stopColor="#101317" />
         </linearGradient>
+        <linearGradient id="batSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.28" />
+          <stop offset="35%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="100%" stopColor="#3b1d05" stopOpacity="0.28" />
+        </linearGradient>
+        {/* Long, fine wood grain running down the blade */}
+        <filter id="willowGrain" x="0" y="0" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.9 0.03" numOctaves="2" seed="7" result="n" />
+          <feColorMatrix
+            in="n"
+            type="matrix"
+            values="0 0 0 0 0.45  0 0 0 0 0.27  0 0 0 0 0.09  0 0 0 1.6 -0.55"
+          />
+        </filter>
+        <clipPath id="bladeClip">
+          <path d="M11 80 L10.5 160 C10.5 170, 18 176, 27 176 C36 176, 43.5 170, 43.5 160 L43 80 Z" />
+        </clipPath>
+        <clipPath id="shoulderClip">
+          <path d="M23.5 54 C22 60, 12 66, 11 80 L43 80 C42 66, 32 60, 30.5 54 Z" />
+        </clipPath>
       </defs>
 
-      {/* Handle: rubber grip with a cane splice at the base */}
-      <rect x="23" y="2" width="8" height="50" rx="4" fill="url(#gripBody)" />
-      <path d="M23 8 H31 M23 15 H31 M23 22 H31 M23 29 H31 M23 36 H31 M23 43 H31" stroke="#ffffff" strokeOpacity="0.14" strokeWidth="1" />
-      <rect x="23" y="2" width="8" height="5" rx="2.5" fill="#10b981" />
-      <rect x="22.5" y="49" width="9" height="5" rx="1.5" fill="#10b981" />
+      {/* Handle: rubber grip with a diamond pattern, binding at the splice */}
+      <rect x="23" y="2" width="8" height="50" rx="3.5" fill="url(#gripBody)" />
+      <path
+        d="M23 6 L31 14 M23 14 L31 22 M23 22 L31 30 M23 30 L31 38 M23 38 L31 46 M31 6 L23 14 M31 14 L23 22 M31 22 L23 30 M31 30 L23 38 M31 38 L23 46"
+        stroke="#ffffff"
+        strokeOpacity="0.10"
+        strokeWidth="0.7"
+      />
+      <rect x="23" y="2" width="8" height="4" rx="2" fill="#0b0d10" />
+      <rect x="22.4" y="49" width="9.2" height="4" rx="1.4" fill="#1e2228" />
+      <path d="M22.4 50.5 H31.6" stroke="#10b981" strokeWidth="1.2" />
 
-      {/* Splice and shoulders: the narrow neck flares into the blade */}
-      <path d="M23.5 54 C22 60, 12 66, 11 80 L43 80 C42 66, 32 60, 30.5 54 Z" fill="url(#willowFace)" stroke="#8a5a2b" strokeWidth="0.8" />
+      {/* Shoulders */}
+      <path d="M23.5 54 C22 60, 12 66, 11 80 L43 80 C42 66, 32 60, 30.5 54 Z" fill="url(#willowFace)" />
+      <g clipPath="url(#shoulderClip)">
+        <rect x="8" y="50" width="40" height="34" filter="url(#willowGrain)" opacity="0.55" />
+      </g>
+      <path d="M23.5 54 C22 60, 12 66, 11 80 L43 80 C42 66, 32 60, 30.5 54 Z" stroke="#7a5128" strokeWidth="0.7" />
 
-      {/* Blade: straight sides, rounded toe */}
+      {/* Blade */}
       <path
         d="M11 80 L10.5 160 C10.5 170, 18 176, 27 176 C36 176, 43.5 170, 43.5 160 L43 80 Z"
         fill="url(#willowFace)"
-        stroke="#8a5a2b"
-        strokeWidth="1"
       />
-
-      {/* Thick edges on both sides */}
-      <path d="M11 80 L10.5 160 C10.5 165, 12 168, 14 170 L14 80 Z" fill="url(#willowEdge)" opacity="0.55" />
-      <path d="M43 80 L43.5 160 C43.5 165, 42 168, 40 170 L40 80 Z" fill="url(#willowEdge)" opacity="0.7" />
-
-      {/* Grain lines and the sweet-spot highlight */}
-      <path d="M20 84 V168 M27 82 V172 M34 84 V168" stroke="#a87a3f" strokeOpacity="0.28" strokeWidth="0.7" />
-      <ellipse cx="27" cy="122" rx="9" ry="22" fill="#ffffff" opacity="0.16" />
-
-      {/* Small label strip near the shoulder */}
-      <rect x="21" y="88" width="12" height="3" rx="1.5" fill="#10b981" />
-
-      {/* Toe guard */}
-      <path d="M10.5 164 C11 172, 18 176, 27 176 C36 176, 43 172, 43.5 164 C38 168, 16 168, 10.5 164 Z" fill="#2b2f36" opacity="0.85" />
+      <g clipPath="url(#bladeClip)">
+        <rect x="8" y="78" width="38" height="100" filter="url(#willowGrain)" opacity="0.7" />
+        {/* Edge shading gives the blade thickness */}
+        <rect x="10" y="78" width="4" height="100" fill="#6b4220" opacity="0.28" />
+        <rect x="40" y="78" width="4" height="100" fill="#4a2b10" opacity="0.4" />
+        <rect x="10" y="78" width="34" height="100" fill="url(#batSheen)" />
+        {/* Ridge of the spine and the hitting-area sheen */}
+        <path d="M27 78 V176" stroke="#8a5a2b" strokeOpacity="0.25" strokeWidth="0.8" />
+        <ellipse cx="23" cy="118" rx="5" ry="26" fill="#ffffff" opacity="0.14" />
+        {/* Toe guard */}
+        <path d="M8 166 C14 169, 40 169, 46 166 L46 180 L8 180 Z" fill="#23272e" opacity="0.9" />
+      </g>
+      <path
+        d="M11 80 L10.5 160 C10.5 170, 18 176, 27 176 C36 176, 43.5 170, 43.5 160 L43 80 Z"
+        stroke="#7a5128"
+        strokeWidth="0.9"
+      />
     </svg>
   );
 }
@@ -1011,8 +1039,8 @@ export function CricketScrollAnimation() {
             }}
             className="relative"
           >
-            <motion.div style={{ rotate: ballTilt }}>
-              <CricketBallSVG />
+            <motion.div style={{ rotate: ballTilt }} className="h-12 w-12 flex items-end justify-center">
+              <CricketBallSVG className="!w-8 !h-8" />
             </motion.div>
           </motion.div>
 
