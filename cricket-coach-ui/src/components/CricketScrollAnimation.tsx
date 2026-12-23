@@ -755,8 +755,25 @@ export function CricketScrollAnimation() {
     setTimeout(() => setShowCrackBadge(false), 1800);
   };
 
-  // The ball spins, bounces and plays sounds; skip all of it when the visitor asks for less motion.
-  if (!mounted || prefersReducedMotion) return null;
+  if (!mounted) return null;
+
+  // Visitors who ask for less motion still get the bat and ball, just at rest:
+  // no rolling, spinning, bouncing or sound.
+  if (prefersReducedMotion) {
+    return (
+      <div
+        className="absolute inset-0 w-full h-full z-30 pointer-events-none select-none overflow-hidden hidden md:block"
+        aria-hidden="true"
+      >
+        <div className="absolute" style={{ left: leftX - 58, top: heroBatY - 96, transform: "rotate(-14deg)", transformOrigin: "50% 8%" }}>
+          <CricketBatSVG />
+        </div>
+        <div className="absolute" style={{ left: leftX, top: heroBatY }}>
+          <CricketBallSVG />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
