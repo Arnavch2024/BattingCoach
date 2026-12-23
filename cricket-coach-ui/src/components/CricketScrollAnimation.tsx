@@ -124,9 +124,14 @@ function playWallThudSound() {
 // Vector Graphics: Authentic English Willow Bat & 3D Stitched Leather Ball
 // ──────────────────────────────────────────────────────────────────────────────
 
+// Visual sizes (px). The ball keeps its 48px footprint so its path and landing spots stay put.
+const BAT_HEIGHT = 210;
+const BAT_WIDTH = Math.round((BAT_HEIGHT * 54) / 180);
+const BALL_SIZE = 26;
+
 function CricketBatSVG({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 54 180" className={cn("w-12 h-40 select-none drop-shadow-md", className)} fill="none">
+    <svg viewBox="0 0 54 180" width={BAT_WIDTH} height={BAT_HEIGHT} className={cn("select-none drop-shadow-md", className)} fill="none">
       <defs>
         {/* Willow face: warm centre, darker toward the edges */}
         <linearGradient id="willowFace" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -793,11 +798,11 @@ export function CricketScrollAnimation() {
         className="absolute inset-0 w-full h-full z-30 pointer-events-none select-none overflow-hidden hidden md:block"
         aria-hidden="true"
       >
-        <div className="absolute" style={{ left: leftX - 58, top: heroBatY - 96, transform: "rotate(-14deg)", transformOrigin: "50% 8%" }}>
+        <div className="absolute" style={{ left: Math.max(2, leftX - 74), top: heroBatY - 84, transform: "rotate(-14deg)", transformOrigin: "50% 8%" }}>
           <CricketBatSVG />
         </div>
-        <div className="absolute" style={{ left: leftX + 14, top: heroBatY + 28 }}>
-          <CricketBallSVG size={20} />
+        <div className="absolute" style={{ left: leftX + 48 - BALL_SIZE, top: heroBatY + 48 - BALL_SIZE }}>
+          <CricketBallSVG size={BALL_SIZE} />
         </div>
       </div>
     );
@@ -952,8 +957,8 @@ export function CricketScrollAnimation() {
       <motion.div
         style={{
           opacity: batOpacity,
-          left: leftX - 58,
-          top: heroBatY - 96,
+          left: Math.max(2, leftX - 74),
+          top: heroBatY - 84,
         }}
         className="absolute pointer-events-auto cursor-pointer"
         onClick={handleManualBatHit}
@@ -1029,19 +1034,21 @@ export function CricketScrollAnimation() {
               scaleX: shadowScaleX,
               opacity: shadowOpacity,
             }}
-            className="absolute -bottom-0.5 left-[15px] right-[15px] h-1.5 rounded-full bg-black/15 dark:bg-black/40 blur-[2px] pointer-events-none -z-10"
+            className="absolute -bottom-0.5 left-[22px] right-0 h-1.5 rounded-full bg-black/15 dark:bg-black/40 blur-[2px] pointer-events-none -z-10"
           />
 
           {/* Cricket Ball: Only the ball graphic rotates with seam spin and subtle physical tilt */}
           <motion.div
             style={{
               rotate: ballRotate,
-              left: "calc(50% - 10px)",
+              right: 0,
+              width: BALL_SIZE,
+              height: BALL_SIZE,
             }}
-            className="absolute bottom-0 h-5 w-5"
+            className="absolute bottom-0"
           >
             <motion.div style={{ rotate: ballTilt }} className="h-full w-full">
-              <CricketBallSVG size={20} />
+              <CricketBallSVG size={BALL_SIZE} />
             </motion.div>
           </motion.div>
 
