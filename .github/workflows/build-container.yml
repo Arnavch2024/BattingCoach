@@ -11,6 +11,7 @@ on:
       - 'auth.py'
       - 'ws_guard.py'
       - 'admin_auth.py'
+      - 'monitoring.py'
       - '.dockerignore'
       - '.github/workflows/build-container.yml'
     tags:

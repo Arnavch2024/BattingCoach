@@ -23,6 +23,8 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
         capture_pageview: true,
         capture_pageleave: true,
         autocapture: true,
+        // Report unhandled errors and promise rejections to PostHog Error Tracking.
+        capture_exceptions: true,
         session_recording: {
           maskAllInputs: true,
           maskTextSelector: "[data-private]",

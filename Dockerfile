@@ -30,7 +30,7 @@ COPY --chown=user requirements.txt .
 RUN pip install --no-cache-dir --user --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 
 # Copy backend code and biomechanics analysis engine
-COPY --chown=user coach_backend.py biomechanics.py auth.py ws_guard.py admin_auth.py ./
+COPY --chown=user coach_backend.py biomechanics.py auth.py ws_guard.py admin_auth.py monitoring.py ./
 
 EXPOSE 7860 8888
 

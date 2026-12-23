@@ -46,7 +46,7 @@ if SENTRY_DSN:
         from sentry_sdk.integrations.logging import LoggingIntegration
         sentry_sdk.init(
             dsn=SENTRY_DSN,
-            traces_sample_rate=1.0,  # 100% of transactions captured for Apdex calculation
+            traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.2") or 0.2),  # errors are always sent; traces are sampled
             default_integrations=False,
             auto_enabling_integrations=False,
             integrations=[
@@ -124,6 +124,7 @@ CLASS_NAMES = [
     "lofted", "pull", "square_cut", "straight", "sweep",
 ]
 
+import monitoring
 import ws_guard
 from biomechanics import (
     COACHING_TIPS,
@@ -1437,21 +1438,23 @@ async def admin_timeline(_admin: AdminIdentity = Depends(require_admin)):
     return {"success": True, "timeline": data}
 
 
-def _monitoring_json(url: str, headers: dict) -> object:
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=8) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-async def _monitoring_provider(name: str, url: str, headers: dict, items_key: str):
+async def _monitoring_provider(name: str, fn):
     try:
-        payload = await asyncio.to_thread(_monitoring_json, url, headers)
-        items = payload if isinstance(payload, list) else payload.get(items_key, []) if isinstance(payload, dict) else []
-        return {"provider": name, "status": "connected", "items": items[:10]}
+        items, note = await asyncio.to_thread(fn)
+        result = {"provider": name, "status": "connected", "items": items[:10]}
+        if note:
+            result["message"] = note
+        return result
     except urllib.error.HTTPError as exc:
-        return {"provider": name, "status": "error", "message": f"Provider returned HTTP {exc.code}.", "items": []}
-    except Exception:
-        return {"provider": name, "status": "error", "message": "Could not fetch data from provider.", "items": []}
+        hint = " Check the credentials and their read permission." if exc.code in (401, 403) else ""
+        return {"provider": name, "status": "error", "message": f"{name} returned HTTP {exc.code}.{hint}", "items": []}
+    except Exception as exc:
+        print(f"[Admin Error] {name} monitoring fetch failed: {type(exc).__name__}")
+        return {"provider": name, "status": "error", "message": f"Could not reach {name}.", "items": []}
+
+
+def _not_configured(name: str, message: str) -> dict:
+    return {"provider": name, "status": "not_configured", "message": message, "items": []}
 
 
 MONITORING_TTL_SECONDS = float(os.getenv("ADMIN_MONITORING_TTL_SECONDS", "60") or 60)
@@ -1476,28 +1479,12 @@ async def admin_observability(_admin: AdminIdentity = Depends(require_admin)):
 
 async def _fetch_monitoring_providers():
     jobs = []
-    if os.getenv("SENTRY_AUTH_TOKEN") and os.getenv("SENTRY_ORG") and os.getenv("SENTRY_PROJECT"):
-        url = f"https://sentry.io/api/0/projects/{os.getenv('SENTRY_ORG')}/{os.getenv('SENTRY_PROJECT')}/issues/?statsPeriod=24h&limit=10"
-        jobs.append(_monitoring_provider("Sentry", url, {"Authorization": f"Bearer {os.getenv('SENTRY_AUTH_TOKEN')}"}, "issues"))
-    else:
-        jobs.append(asyncio.sleep(0, result={"provider": "Sentry", "status": "not_configured", "message": "Set SENTRY_AUTH_TOKEN, SENTRY_ORG, and SENTRY_PROJECT.", "items": []}))
-
-    if os.getenv("DD_API_KEY"):
-        from datetime import datetime, timedelta, timezone
-        start = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
-        site = os.getenv("DD_SITE", "us5.datadoghq.com")
-        url = f"https://api.{site}/api/v1/events?{urlencode({'start': start, 'sources': 'error'})}"
-        jobs.append(_monitoring_provider("Datadog", url, {"DD-API-KEY": os.getenv("DD_API_KEY", "")}, "events"))
-    else:
-        jobs.append(asyncio.sleep(0, result={"provider": "Datadog", "status": "not_configured", "message": "Set DD_API_KEY to fetch recent events.", "items": []}))
-
-    ph_host = os.getenv("POSTHOG_HOST", "https://us.i.posthog.com").rstrip("/")
-    ph_key, ph_project = os.getenv("POSTHOG_PERSONAL_API_KEY"), os.getenv("POSTHOG_PROJECT_ID")
-    if ph_key and ph_project:
-        url = f"{ph_host}/api/projects/{ph_project}/events/?limit=10"
-        jobs.append(_monitoring_provider("PostHog", url, {"Authorization": f"Bearer {ph_key}"}, "results"))
-    else:
-        jobs.append(asyncio.sleep(0, result={"provider": "PostHog", "status": "not_configured", "message": "Set POSTHOG_PERSONAL_API_KEY and POSTHOG_PROJECT_ID to fetch recent events.", "items": []}))
+    for name, fn in (("Sentry", monitoring.sentry_issues), ("Datadog", monitoring.datadog_issues), ("PostHog", monitoring.posthog_issues)):
+        missing = monitoring.NOT_CONFIGURED[name] if not monitoring.is_configured(name, os.environ) else None
+        if missing:
+            jobs.append(asyncio.sleep(0, result=_not_configured(name, missing)))
+        else:
+            jobs.append(_monitoring_provider(name, lambda fn=fn: fn(os.environ)))
     return list(await asyncio.gather(*jobs))
 
 
@@ -1803,6 +1790,11 @@ async def websocket_endpoint(websocket: WebSocket):
         print("[WebSocket] Client disconnected")
     except Exception as e:
         print(f"[WebSocket Loop Exception]: {e}")
+        if SENTRY_DSN:
+            try:
+                sentry_sdk.capture_exception(e)   # otherwise this is only a log line nobody reads
+            except Exception:
+                pass
     finally:
         ws_limiter.release(client_ip)
         if reader_task is not None:

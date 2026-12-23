@@ -76,11 +76,23 @@ export interface HealthTelemetry {
   pingMs?: number;
 }
 
+/** One issue/error, normalised by the backend so every provider renders the same way. */
+export interface MonitoringItem {
+  id: string;
+  title: string;
+  detail?: string | null;
+  level?: string | null;
+  status?: string | null;
+  count?: number | null;
+  last_seen?: string | null;
+  url?: string | null;
+}
+
 export interface MonitoringProvider {
   provider: string;
   status: "connected" | "error" | "not_configured";
   message?: string;
-  items: Array<Record<string, unknown>>;
+  items: MonitoringItem[];
 }
 
 export type TabId = "overview" | "shots" | "athletes" | "sessions" | "infra" | "monitoring";
