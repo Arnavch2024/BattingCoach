@@ -207,9 +207,9 @@ function CricketBatSVG({ className }: { className?: string }) {
   );
 }
 
-function CricketBallSVG({ className }: { className?: string }) {
+function CricketBallSVG({ className, size = 48 }: { className?: string; size?: number }) {
   return (
-    <svg viewBox="0 0 64 64" className={cn("w-12 h-12 drop-shadow-md select-none", className)} fill="none">
+    <svg viewBox="0 0 64 64" width={size} height={size} className={cn("drop-shadow-sm select-none", className)} fill="none">
       <defs>
         {/* Deep 3D Leather Core with Lacquer Gradient */}
         <radialGradient id="ballLacquer" cx="30%" cy="26%" r="72%">
@@ -1041,7 +1041,7 @@ export function CricketScrollAnimation() {
             className="absolute bottom-0 h-5 w-5"
           >
             <motion.div style={{ rotate: ballTilt }} className="h-full w-full">
-              <CricketBallSVG className="!w-5 !h-5" />
+              <CricketBallSVG size={20} />
             </motion.div>
           </motion.div>
 
