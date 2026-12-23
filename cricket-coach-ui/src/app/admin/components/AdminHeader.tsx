@@ -26,6 +26,8 @@ interface AdminHeaderProps {
   setActiveTab: (tab: TabId) => void;
   onRefresh: () => void;
   onLogout: () => void;
+  /** Who is signed in (verified admin email, or "access key"). */
+  identity?: string | null;
 }
 
 export function AdminHeader({
@@ -37,6 +39,7 @@ export function AdminHeader({
   setActiveTab,
   onRefresh,
   onLogout,
+  identity,
 }: AdminHeaderProps) {
   return (
     <>
@@ -80,9 +83,12 @@ export function AdminHeader({
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {isAuthenticated ? (
               <>
-                <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/40 border border-emerald-500/20 text-emerald-400 text-[11px] font-mono">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Authorized</span>
+                <div
+                  className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/40 border border-emerald-500/20 text-emerald-400 text-[11px] font-mono max-w-[260px]"
+                  title={identity ? `Signed in as ${identity}` : "Authorized"}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{identity || "Authorized"}</span>
                 </div>
                 <span className="text-[10px] font-mono text-zinc-500 hidden lg:inline">
                   Sync: {lastRefreshed}
@@ -100,11 +106,11 @@ export function AdminHeader({
                 </button>
                 <button
                   onClick={onLogout}
-                  title="Lock terminal and clear credentials"
+                  title="Sign out of the admin console"
                   className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-xl bg-zinc-900/80 hover:bg-red-950/40 border border-zinc-800/60 hover:border-red-500/30 text-xs font-mono text-zinc-400 hover:text-red-300 transition-all active:scale-95 cursor-pointer"
                 >
                   <LogOut className="w-3 h-3" />
-                  <span className="hidden sm:inline">Lock</span>
+                  <span className="hidden sm:inline">Sign out</span>
                 </button>
               </>
             ) : (

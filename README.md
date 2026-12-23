@@ -287,7 +287,9 @@ Create a `.env` file in the project root:
 # Cloud Database (Supabase PostgreSQL IPv4 Pooler)
 DATABASE_URL=postgresql://postgres.[PROJECT_REF]:[PASSWORD]@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres
 
-# Admin Studio Security Gate
+# Admin console access: Google accounts on this list (sign in on the main site), plus an
+# optional break-glass key. With neither set, every admin endpoint is locked.
+ADMIN_EMAILS=you@example.com
 ADMIN_API_TOKEN=your-random-cryptographic-token-32-chars
 
 # Datadog Backend APM & Distributed Tracing (us5.datadoghq.com)
@@ -344,8 +346,8 @@ NEXT_PUBLIC_GOOGLE_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.
 GOOGLE_API_KEY=your-google-calendar-api-key
 NEXT_PUBLIC_GOOGLE_API_KEY=your-google-calendar-api-key
 
-# Admin Studio Security Gate (Server verification reference)
-ADMIN_API_TOKEN=your-random-cryptographic-token-32-chars
+# Admin console access is verified by the backend (ADMIN_EMAILS / ADMIN_API_TOKEN above);
+# nothing admin-related belongs in the frontend environment.
 ```
 
 ---

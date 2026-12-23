@@ -10,6 +10,7 @@ on:
       - 'biomechanics.py'
       - 'auth.py'
       - 'ws_guard.py'
+      - 'admin_auth.py'
       - '.dockerignore'
       - '.github/workflows/build-container.yml'
     tags:

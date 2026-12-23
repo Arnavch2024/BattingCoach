@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { motion } from "framer-motion";
+import Link from "next/link";
 import { Lock, Key, Eye, EyeOff, ShieldCheck, ShieldAlert, RefreshCw } from "lucide-react";
 
 interface AdminLoginModalProps {
@@ -10,6 +11,8 @@ interface AdminLoginModalProps {
   onSubmit: (e: React.FormEvent) => void;
   isVerifying: boolean;
   authError: string | null;
+  /** Why the automatic Google sign-in did not grant access (shown above the key form). */
+  notice?: string | null;
 }
 
 export function AdminLoginModal({
@@ -18,6 +21,7 @@ export function AdminLoginModal({
   onSubmit,
   isVerifying,
   authError,
+  notice,
 }: AdminLoginModalProps) {
   const [showPassword, setShowPassword] = useState(false);
 
@@ -48,29 +52,53 @@ export function AdminLoginModal({
                 Head Coach Authentication
               </h2>
               <p className="text-xs text-zinc-400 leading-relaxed max-w-sm mx-auto">
-                Enter the 256-bit cryptographic API secret to decrypt athlete records, flaw telemetry, and APM metrics.
+                Sign in with the Google account on the admin list. The break-glass access key is a fallback if Google sign-in is unavailable.
               </p>
             </div>
           </div>
 
-          {/* Form */}
+          {/* Preferred: Google admin session */}
+          <div className="space-y-2">
+            {notice && (
+              <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-700/40 text-xs text-amber-200 font-mono leading-snug">
+                {notice}
+              </div>
+            )}
+            <Link
+              href="/"
+              className="w-full py-3 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-100 font-bold text-xs tracking-wide transition-all flex items-center justify-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>Sign in with Google on the main site</span>
+            </Link>
+            <p className="text-[10px] text-zinc-500 font-mono text-center leading-snug">
+              Then come back to this page in the same browser; it will recognise the session.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 text-[10px] font-mono text-zinc-600">
+            <div className="h-px flex-1 bg-zinc-800" />
+            <span>or use the access key</span>
+            <div className="h-px flex-1 bg-zinc-800" />
+          </div>
+
+          {/* Fallback: break-glass access key */}
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-[11px] font-mono text-zinc-400 flex items-center justify-between">
                 <span className="flex items-center gap-1">
                   <Key className="w-3 h-3 text-emerald-400" />
-                  <span>Admin Access Key</span>
+                  <span>Break-glass access key</span>
                 </span>
-                <span className="text-[10px] text-zinc-500 font-mono">Bearer Secret</span>
               </label>
               <div className="relative">
                 <input
                   type={showPassword ? "text" : "password"}
                   value={inputToken}
                   onChange={(e) => setInputToken(e.target.value)}
-                  placeholder="Paste your ADMIN_API_TOKEN..."
+                  placeholder="Paste the admin access key..."
+                  autoComplete="off"
                   className="w-full px-4 py-3 pr-10 rounded-xl bg-zinc-900/80 border border-zinc-800 focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/40 text-xs font-mono text-white placeholder:text-zinc-600 outline-none transition-all"
-                  autoFocus
                 />
                 <button
                   type="button"
@@ -102,12 +130,12 @@ export function AdminLoginModal({
               {isVerifying ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Verifying Cryptographic Digest...</span>
+                  <span>Verifying...</span>
                 </>
               ) : (
                 <>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Authenticate & Decrypt</span>
+                  <span>Verify access key</span>
                 </>
               )}
             </button>
@@ -117,11 +145,11 @@ export function AdminLoginModal({
           <div className="pt-2 border-t border-zinc-900 grid grid-cols-2 gap-2 text-[10px] font-mono text-zinc-500">
             <div className="flex items-center gap-1.5 p-2 rounded-lg bg-zinc-900/40 border border-zinc-800/40">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span>Rate-Limit Guard</span>
+              <span>Lockout on wrong keys</span>
             </div>
             <div className="flex items-center gap-1.5 p-2 rounded-lg bg-zinc-900/40 border border-zinc-800/40">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span>Timing-Safe Hash</span>
+              <span>Checked on the server</span>
             </div>
           </div>
         </div>

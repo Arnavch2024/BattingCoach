@@ -50,6 +50,14 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // The admin console is not for search engines or shared caches.
+        source: "/admin/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      },
+      {
         source: "/(.*)",
         headers: [
           {

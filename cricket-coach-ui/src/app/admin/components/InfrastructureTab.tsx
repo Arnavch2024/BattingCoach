@@ -9,12 +9,16 @@ interface InfrastructureTabProps {
   health: HealthTelemetry | null;
   isOnline: boolean;
   dbConnected: boolean;
+  authMethod?: "google" | "token" | null;
+  adminEmail?: string | null;
 }
 
 export function InfrastructureTab({
   health,
   isOnline,
   dbConnected,
+  authMethod,
+  adminEmail,
 }: InfrastructureTabProps) {
   return (
     <motion.div
@@ -192,34 +196,46 @@ export function InfrastructureTab({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-emerald-400 font-semibold text-xs font-mono">
             <ShieldCheck className="w-4 h-4" />
-            <span>Zero-Trust API Security</span>
+            <span>Admin Access Control</span>
           </div>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300">
-            ENFORCED
+            CHECKED ON THE SERVER
           </span>
         </div>
         <p className="text-[11px] text-zinc-400 leading-relaxed">
-          Protected with <strong className="text-white">Bearer Token Authentication</strong>,{" "}
-          <strong className="text-white">constant-time cryptographic comparison</strong> (anti-timing
-          attacks), and <strong className="text-white">5-attempt sliding rate limiting</strong> with
-          automated IP lockout.
+          Every admin request is verified by the backend. Admins sign in with a{" "}
+          <strong className="text-white">Google account on the server&apos;s allowlist</strong> (a recent
+          sign-in is required). A <strong className="text-white">break-glass access key</strong> works as a
+          fallback, with a short lockout after repeated wrong keys.
         </p>
         <div className="p-3 rounded-xl bg-zinc-900/60 border border-zinc-800/40 space-y-1.5 text-[11px] font-mono text-zinc-300">
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Auth Method:</span>
-            <span className="text-white font-bold">256-bit URL-Safe Bearer Token</span>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Signed in as:</span>
+            <span className="text-white font-bold truncate">
+              {authMethod === "google" ? adminEmail || "Google admin" : "Access key"}
+            </span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Brute-Force Guard:</span>
-            <span className="text-emerald-400">5-attempt rolling window / 5m lockout</span>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Method:</span>
+            <span className="text-white">
+              {authMethod === "google" ? "Google account (allowlist)" : "Break-glass access key"}
+            </span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Timing Protection:</span>
-            <span className="text-emerald-400">secrets.compare_digest</span>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Wrong-key guard:</span>
+            <span className="text-emerald-400">5 wrong keys = 5 min block per address (per server instance)</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-500">Credential Storage:</span>
-            <span className="text-zinc-400">Ephemeral sessionStorage (cleared on close)</span>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Audit:</span>
+            <span className="text-emerald-400">every admin request is logged on the server</span>
+          </div>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Credential storage:</span>
+            <span className="text-zinc-400">
+              {authMethod === "google"
+                ? "Your app session (browser local storage)"
+                : "This tab only (cleared when it closes)"}
+            </span>
           </div>
         </div>
       </div>
