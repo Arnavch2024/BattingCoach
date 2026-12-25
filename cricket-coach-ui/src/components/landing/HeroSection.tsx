@@ -41,7 +41,7 @@ export function HeroSection({
   return (
     <section
       id="hero"
-      className="relative min-h-[88dvh] sm:min-h-[92dvh] flex items-center justify-center pt-20 sm:pt-24 pb-12 sm:pb-16 px-4 sm:px-6 lg:px-12 overflow-hidden"
+      className="relative min-h-[88dvh] sm:min-h-[92dvh] flex items-center justify-center pt-20 sm:pt-24 pb-12 sm:pb-16 px-4 sm:px-6 md:pl-24 lg:pl-28 lg:pr-12 overflow-hidden"
     >
       {/* Dynamic Stadium Background Slider */}
       <div className="absolute inset-0 z-0 overflow-hidden bg-slate-100 dark:bg-zinc-950">

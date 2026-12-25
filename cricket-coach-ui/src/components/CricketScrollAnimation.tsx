@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
-import { motion, useScroll, useTransform, useSpring, useMotionValue, animate, AnimatePresence } from "framer-motion";
-import { Sparkles, Volume2, VolumeX } from "lucide-react";
+import { motion, useScroll, useTransform, useSpring, useMotionValue, useReducedMotion, animate, AnimatePresence } from "framer-motion";
+import { Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -124,69 +124,97 @@ function playWallThudSound() {
 // Vector Graphics: Authentic English Willow Bat & 3D Stitched Leather Ball
 // ──────────────────────────────────────────────────────────────────────────────
 
+// Visual sizes (px). The ball keeps its 48px footprint so its path and landing spots stay put.
+const BAT_HEIGHT = 210;
+const BAT_WIDTH = Math.round((BAT_HEIGHT * 54) / 180);
+const BALL_SIZE = 26;
+
 function CricketBatSVG({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 54 180" className={cn("w-11 h-36 drop-shadow-xl select-none", className)} fill="none">
+    <svg viewBox="0 0 54 180" width={BAT_WIDTH} height={BAT_HEIGHT} className={cn("select-none drop-shadow-md", className)} fill="none">
       <defs>
-        {/* Willow Wood Texture Gradient */}
-        <linearGradient id="willowGrain" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#fef3c7" />
-          <stop offset="25%" stopColor="#fde68a" />
-          <stop offset="65%" stopColor="#fcd34d" />
-          <stop offset="100%" stopColor="#d97706" />
+        {/* Willow face: warm centre, darker toward the edges */}
+        <linearGradient id="willowFace" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#d9b27a" />
+          <stop offset="22%" stopColor="#efd3a2" />
+          <stop offset="55%" stopColor="#e6c58c" />
+          <stop offset="100%" stopColor="#b98a4e" />
         </linearGradient>
-
-        {/* Handle Rubber Grip Gradient */}
-        <linearGradient id="handleGrip" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#059669" />
-          <stop offset="50%" stopColor="#10b981" />
-          <stop offset="100%" stopColor="#047857" />
+        <linearGradient id="gripBody" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#4a515c" />
+          <stop offset="40%" stopColor="#262b33" />
+          <stop offset="100%" stopColor="#101317" />
         </linearGradient>
-
-        {/* Sponsor Brand Stripe */}
-        <linearGradient id="brandStripe" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#ef4444" />
-          <stop offset="100%" stopColor="#b91c1c" />
+        <linearGradient id="batSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.28" />
+          <stop offset="35%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="100%" stopColor="#3b1d05" stopOpacity="0.28" />
         </linearGradient>
+        {/* Long, fine wood grain running down the blade */}
+        <filter id="willowGrain" x="0" y="0" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.9 0.03" numOctaves="2" seed="7" result="n" />
+          <feColorMatrix
+            in="n"
+            type="matrix"
+            values="0 0 0 0 0.45  0 0 0 0 0.27  0 0 0 0 0.09  0 0 0 1.6 -0.55"
+          />
+        </filter>
+        <clipPath id="bladeClip">
+          <path d="M11 80 L10.5 160 C10.5 170, 18 176, 27 176 C36 176, 43.5 170, 43.5 160 L43 80 Z" />
+        </clipPath>
+        <clipPath id="shoulderClip">
+          <path d="M23.5 54 C22 60, 12 66, 11 80 L43 80 C42 66, 32 60, 30.5 54 Z" />
+        </clipPath>
       </defs>
 
-      {/* Bat Handle (Round Cane with Rubber Chevron Texture) */}
-      <rect x="23" y="2" width="8" height="52" rx="4" fill="url(#handleGrip)" stroke="#065f46" strokeWidth="1" />
-      {/* Handle Spiral Grip Rings */}
-      <line x1="23" y1="12" x2="31" y2="12" stroke="#ffffff" strokeWidth="1" strokeOpacity="0.4" />
-      <line x1="23" y1="22" x2="31" y2="22" stroke="#ffffff" strokeWidth="1" strokeOpacity="0.4" />
-      <line x1="23" y1="32" x2="31" y2="32" stroke="#ffffff" strokeWidth="1" strokeOpacity="0.4" />
-      <line x1="23" y1="42" x2="31" y2="42" stroke="#ffffff" strokeWidth="1" strokeOpacity="0.4" />
-
-      {/* Shoulder Transition */}
-      <path d="M23 54 C21 58, 14 66, 14 74 L40 74 C40 66, 33 58, 31 54 Z" fill="url(#willowGrain)" stroke="#b45309" strokeWidth="1" />
-
-      {/* Main Willow Blade with Authentic Spine Contour */}
+      {/* Handle: rubber grip with a diamond pattern, binding at the splice */}
+      <rect x="23" y="2" width="8" height="50" rx="3.5" fill="url(#gripBody)" />
       <path
-        d="M14 74 L14 164 C14 172, 20 176, 27 176 C34 176, 40 172, 40 164 L40 74 Z"
-        fill="url(#willowGrain)"
-        stroke="#b45309"
-        strokeWidth="1.2"
+        d="M23 6 L31 14 M23 14 L31 22 M23 22 L31 30 M23 30 L31 38 M23 38 L31 46 M31 6 L23 14 M31 14 L23 22 M31 22 L23 30 M31 30 L23 38 M31 38 L23 46"
+        stroke="#ffffff"
+        strokeOpacity="0.10"
+        strokeWidth="0.7"
       />
+      <rect x="23" y="2" width="8" height="4" rx="2" fill="#0b0d10" />
+      <rect x="22.4" y="49" width="9.2" height="4" rx="1.4" fill="#1e2228" />
+      <path d="M22.4 50.5 H31.6" stroke="#10b981" strokeWidth="1.2" />
 
-      {/* Blade Spine Ridge Shadow */}
-      <path d="M27 74 L27 176" stroke="#92400e" strokeWidth="1" strokeDasharray="3 3" opacity="0.6" />
+      {/* Shoulders */}
+      <path d="M23.5 54 C22 60, 12 66, 11 80 L43 80 C42 66, 32 60, 30.5 54 Z" fill="url(#willowFace)" />
+      <g clipPath="url(#shoulderClip)">
+        <rect x="8" y="50" width="40" height="34" filter="url(#willowGrain)" opacity="0.55" />
+      </g>
+      <path d="M23.5 54 C22 60, 12 66, 11 80 L43 80 C42 66, 32 60, 30.5 54 Z" stroke="#7a5128" strokeWidth="0.7" />
 
-      {/* Brand Holographic Sticker */}
-      <rect x="18" y="82" width="18" height="26" rx="2" fill="url(#brandStripe)" />
-      <text x="27" y="99" fontSize="8" fontWeight="bold" fill="#ffffff" textAnchor="middle" fontFamily="sans-serif">
-        AI
-      </text>
-
-      {/* Toe Guard Protection */}
-      <path d="M14 165 C14 173, 20 176, 27 176 C34 176, 40 173, 40 165 Z" fill="#1e293b" opacity="0.9" />
+      {/* Blade */}
+      <path
+        d="M11 80 L10.5 160 C10.5 170, 18 176, 27 176 C36 176, 43.5 170, 43.5 160 L43 80 Z"
+        fill="url(#willowFace)"
+      />
+      <g clipPath="url(#bladeClip)">
+        <rect x="8" y="78" width="38" height="100" filter="url(#willowGrain)" opacity="0.7" />
+        {/* Edge shading gives the blade thickness */}
+        <rect x="10" y="78" width="4" height="100" fill="#6b4220" opacity="0.28" />
+        <rect x="40" y="78" width="4" height="100" fill="#4a2b10" opacity="0.4" />
+        <rect x="10" y="78" width="34" height="100" fill="url(#batSheen)" />
+        {/* Ridge of the spine and the hitting-area sheen */}
+        <path d="M27 78 V176" stroke="#8a5a2b" strokeOpacity="0.25" strokeWidth="0.8" />
+        <ellipse cx="23" cy="118" rx="5" ry="26" fill="#ffffff" opacity="0.14" />
+        {/* Toe guard */}
+        <path d="M8 166 C14 169, 40 169, 46 166 L46 180 L8 180 Z" fill="#23272e" opacity="0.9" />
+      </g>
+      <path
+        d="M11 80 L10.5 160 C10.5 170, 18 176, 27 176 C36 176, 43.5 170, 43.5 160 L43 80 Z"
+        stroke="#7a5128"
+        strokeWidth="0.9"
+      />
     </svg>
   );
 }
 
-function CricketBallSVG({ className }: { className?: string }) {
+function CricketBallSVG({ className, size = 48 }: { className?: string; size?: number }) {
   return (
-    <svg viewBox="0 0 64 64" className={cn("w-12 h-12 drop-shadow-2xl select-none", className)} fill="none">
+    <svg viewBox="0 0 64 64" width={size} height={size} className={cn("drop-shadow-sm select-none", className)} fill="none">
       <defs>
         {/* Deep 3D Leather Core with Lacquer Gradient */}
         <radialGradient id="ballLacquer" cx="30%" cy="26%" r="72%">
@@ -273,10 +301,10 @@ function CricketBallSVG({ className }: { className?: string }) {
 // ──────────────────────────────────────────────────────────────────────────────
 
 const MILESTONES = [
-  { id: "hero", label: "Strike Zone", scrollRatio: 0.02, meter: "0m" },
-  { id: "demo-preview", label: "3D Biomechanics", scrollRatio: 0.44, meter: "65m" },
-  { id: "modules", label: "Stroke Syllabus", scrollRatio: 0.86, meter: "95m" },
-  { id: "athlete-portal", label: "Boundary Rope", scrollRatio: 0.98, meter: "115m 🚀" },
+  { id: "hero", label: "Start" },
+  { id: "demo-preview", label: "How it works" },
+  { id: "modules", label: "Shots" },
+  { id: "athlete-portal", label: "Boundary" },
 ];
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -284,6 +312,7 @@ const MILESTONES = [
 // ──────────────────────────────────────────────────────────────────────────────
 
 export function CricketScrollAnimation() {
+  const prefersReducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [hasHit, setHasHit] = useState(false);
@@ -761,7 +790,26 @@ export function CricketScrollAnimation() {
 
   if (!mounted) return null;
 
+  // Visitors who ask for less motion still get the bat and ball, just at rest:
+  // no rolling, spinning, bouncing or sound.
+  if (prefersReducedMotion) {
+    return (
+      <div
+        className="absolute inset-0 w-full h-full z-30 pointer-events-none select-none overflow-hidden hidden md:block"
+        aria-hidden="true"
+      >
+        <div className="absolute" style={{ left: Math.max(2, leftX - 74), top: heroBatY - 84, transform: "rotate(-14deg)", transformOrigin: "50% 8%" }}>
+          <CricketBatSVG />
+        </div>
+        <div className="absolute" style={{ left: leftX + 48 - BALL_SIZE, top: heroBatY + 48 - BALL_SIZE }}>
+          <CricketBallSVG size={BALL_SIZE} />
+        </div>
+      </div>
+    );
+  }
+
   return (
+    <>
     <div
       className={cn(
         "absolute inset-0 w-full h-full z-30 pointer-events-none select-none overflow-hidden",
@@ -869,13 +917,12 @@ export function CricketScrollAnimation() {
 
       {/* ── Architectural Milestone Waypoints at Section Dividers ─────── */}
       {[
-        { m: MILESTONES[0], x: leftX + 24, y: heroBatY + 24, label: "Strike Zone", meter: "0m", align: "left" },
-        { m: MILESTONES[1], x: drop1X + 24, y: y1, label: "3D Biomechanics Line", meter: "65m", align: "right" },
-        { m: MILESTONES[2], x: drop2X + 24, y: y2, label: "Stroke Syllabus Line", meter: "95m", align: "left" },
-        { m: MILESTONES[3], x: drop2X + 24, y: y3, label: "Boundary Rope", meter: "115m 🚀", align: "left" },
+        { m: MILESTONES[1], x: drop1X + 24, y: y1, label: MILESTONES[1].label, align: "right" },
+        { m: MILESTONES[2], x: drop2X + 24, y: y2, label: MILESTONES[2].label, align: "left" },
+        { m: MILESTONES[3], x: drop2X + 24, y: y3, label: MILESTONES[3].label, align: "left" },
       ].map((pt, idx) => {
         if (!pt?.m) return null;
-        const isPassed = idx <= activeMilestone;
+        const isPassed = idx + 1 <= activeMilestone;
         return (
           <div
             key={pt.m?.id || idx}
@@ -900,8 +947,7 @@ export function CricketScrollAnimation() {
                   : "bg-white/90 dark:bg-zinc-900/90 text-slate-500 dark:text-zinc-500 border border-slate-200 dark:border-zinc-800 opacity-50 scale-95"
               )}
             >
-              <span>{pt.label}</span>{" "}
-              <span className="text-[9px] text-emerald-400 font-bold">({pt.meter})</span>
+              {pt.label}
             </div>
           </div>
         );
@@ -911,20 +957,20 @@ export function CricketScrollAnimation() {
       <motion.div
         style={{
           opacity: batOpacity,
-          left: leftX - 38,
-          top: heroBatY - 88,
+          left: Math.max(2, leftX - 74),
+          top: heroBatY - 84,
         }}
         className="absolute pointer-events-auto cursor-pointer"
         onClick={handleManualBatHit}
-        title="Click to strike the ball!"
+        title="Hit it"
       >
         <motion.div
           style={{
             rotate: batRotate,
             scale: batScale,
-            transformOrigin: "27px 15px", // Pivot around top of handle
+            transformOrigin: "50% 8%", // Pivot around top of handle
           }}
-          className="relative filter drop-shadow-xl"
+          className="relative"
         >
           <CricketBatSVG />
 
@@ -933,13 +979,10 @@ export function CricketScrollAnimation() {
             <motion.div
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
-              transition={{ repeat: Infinity, repeatType: "reverse", duration: 1.5 }}
-              className="absolute left-14 top-8 bg-emerald-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-full shadow-lg whitespace-nowrap flex items-center gap-1 border border-emerald-400/50 z-40"
+              transition={{ repeat: Infinity, repeatType: "reverse", duration: 1.8 }}
+              className="absolute left-16 top-10 bg-slate-900/85 dark:bg-white/90 text-white dark:text-zinc-900 text-[10px] font-semibold tracking-wide px-2.5 py-1 rounded-full whitespace-nowrap z-40"
             >
-              <span>Scroll to strike!</span>
-              <motion.span animate={{ y: [0, 3, 0] }} transition={{ repeat: Infinity, duration: 0.8 }}>
-                ↓
-              </motion.span>
+              <span>Scroll</span>
             </motion.div>
           )}
         </motion.div>
@@ -954,19 +997,18 @@ export function CricketScrollAnimation() {
                 animate={{ scale: 2.8, opacity: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.6, ease: "easeOut" }}
-                className="absolute left-6 top-24 h-14 w-14 rounded-full border-2 border-emerald-400 pointer-events-none"
+                className="absolute left-10 top-28 h-14 w-14 rounded-full border border-emerald-400/70 pointer-events-none"
               />
 
-              {/* "CRACK!" Comic Badge */}
+              {/* Impact label */}
               <motion.div
-                initial={{ scale: 0.2, y: 10, rotate: -15, opacity: 0 }}
-                animate={{ scale: 1.15, y: -10, rotate: -6, opacity: 1 }}
-                exit={{ scale: 0.8, opacity: 0 }}
-                transition={{ type: "spring", stiffness: 600, damping: 18 }}
-                className="absolute left-12 top-16 bg-gradient-to-r from-amber-500 to-red-600 text-white font-black text-xs px-2.5 py-1 rounded-lg shadow-2xl border border-amber-300 pointer-events-none flex items-center gap-1 tracking-wider z-50"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: -4 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.25, ease: "easeOut" }}
+                className="absolute left-16 top-20 rounded-full bg-emerald-600 text-white text-[11px] font-bold px-3 py-1 shadow-md pointer-events-none z-50"
               >
-                <Sparkles className="h-3.5 w-3.5 fill-current animate-spin" />
-                <span>CRACK! 🏏</span>
+                Crack
               </motion.div>
             </>
           )}
@@ -983,39 +1025,40 @@ export function CricketScrollAnimation() {
         whileHover={{ scale: 1.12 }}
         whileTap={{ scale: 0.94 }}
         onClick={handleManualBallClick}
-        title="Cricket Ball: Rolls strictly along section divider lines and rebounds off boundary edges."
+        title="Tap the ball"
       >
-        <div className="relative">
+        <div className="relative h-12 w-12">
           {/* Clean realistic ground contact shadow resting level on section divider line (scales with micro-bounce) */}
           <motion.div
             style={{
               scaleX: shadowScaleX,
               opacity: shadowOpacity,
             }}
-            className="absolute -bottom-1 left-2 right-2 h-2.5 rounded-full bg-black/30 dark:bg-black/70 blur-[3px] pointer-events-none -z-10"
+            className="absolute -bottom-0.5 left-[22px] right-0 h-1.5 rounded-full bg-black/15 dark:bg-black/40 blur-[2px] pointer-events-none -z-10"
           />
 
           {/* Cricket Ball: Only the ball graphic rotates with seam spin and subtle physical tilt */}
           <motion.div
             style={{
               rotate: ballRotate,
+              right: 0,
+              width: BALL_SIZE,
+              height: BALL_SIZE,
             }}
-            className="relative"
+            className="absolute bottom-0"
           >
-            <motion.div style={{ rotate: ballTilt }}>
-              <CricketBallSVG />
+            <motion.div style={{ rotate: ballTilt }} className="h-full w-full">
+              <CricketBallSVG size={BALL_SIZE} />
             </motion.div>
           </motion.div>
 
-          {/* Current Depth Badge that hovers alongside the ball (stays upright and readable) */}
-          <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-slate-900/90 dark:bg-black/90 text-white text-[9px] font-mono px-2.5 py-0.5 rounded-full shadow-lg border border-slate-700/80 whitespace-nowrap opacity-90 hover:opacity-100 transition-opacity pointer-events-none">
-            {MILESTONES[activeMilestone]?.meter || "In Play"}
-          </div>
         </div>
       </motion.div>
 
+    </div>
+
       {/* ── Audio Mute/Unmute Toggle (Fixed to Viewport for Ease of Access) ── */}
-      <div className="fixed bottom-6 left-6 pointer-events-auto z-50">
+      <div className="hidden md:block fixed bottom-6 left-6 z-50">
         <button
           onClick={() => {
             const next = !soundEnabled;
@@ -1028,8 +1071,9 @@ export function CricketScrollAnimation() {
               ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
               : "bg-white/80 dark:bg-zinc-900/80 border-slate-200 dark:border-zinc-800 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white"
           )}
-          title={soundEnabled ? "Bat Crack Sound: ON (Click to Mute)" : "Bat Crack Sound: OFF (Click to Enable)"}
-          aria-label="Toggle Bat Crack Sound"
+          title={soundEnabled ? "Sound on (click to mute)" : "Sound off (click to enable)"}
+          aria-label={soundEnabled ? "Mute sound effects" : "Turn on sound effects"}
+          aria-pressed={soundEnabled}
         >
           {soundEnabled ? (
             <Volume2 className="h-3.5 w-3.5 text-emerald-500" />
@@ -1038,7 +1082,7 @@ export function CricketScrollAnimation() {
           )}
         </button>
       </div>
-    </div>
+    </>
   );
 }
 
